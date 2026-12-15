@@ -1,20 +1,16 @@
 // Prueba de extremo a extremo en Chromium (Playwright).
 // Uso: node planificador/tests/e2e.mjs <carpeta-capturas>   (sirve el repo en http://127.0.0.1:8765)
-import { createRequire } from 'node:module';
-import { spawn } from 'node:child_process';
+import { servir, abrir, SALIDA } from '../../tests/comun.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-const { chromium } = createRequire(import.meta.url)('playwright');
-const OUT = process.argv[2] || '/tmp/capturas';
+const OUT = process.argv[2] || SALIDA;
 fs.mkdirSync(OUT, { recursive: true });
-const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../..');
-const srv = spawn('python3', ['-m', 'http.server', '8765', '--bind', '127.0.0.1'], { cwd: ROOT, stdio: 'ignore' });
-await new Promise(r => setTimeout(r, 800));
+const srv = await servir(8765);
 const BASE = 'http://127.0.0.1:8765/planificador/';
 let fallos = 0;
 const ok = (c, msg) => { console.log((c ? 'ok   ' : 'FALLA') + ' ' + msg); if (!c) fallos++; };
 
-const browser = await chromium.launch();
+const browser = await abrir();
 async function nuevo(opts = {}) {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, timezoneId: 'America/Panama', locale: 'es-PA', acceptDownloads: true, ...opts });
   const page = await ctx.newPage();
@@ -34,7 +30,6 @@ try {
   const cuenta = (await page.textContent('#heroCuenta')).replace(/\s+/g, ' ').trim();
   ok(cuenta === '2 días 12 h', `cuenta regresiva "${cuenta}" (vie 10:20 − mar 22:00 = 2 d 12 h 20 min)`);
   ok(await page.locator('.hito-b').count() === 9, 'cronograma: 9 hitos');
-  ok(await page.locator('.tramo').count() === 1, 'cronograma: tramo de semestrales');
   ok((await page.textContent('#v-hoy')).includes('Ya no tienes más clases hoy'), 'clases: a las 10 p. m. ya no hay más');
   ok(await sinScrollLateral(page), 'Hoy: sin scroll lateral');
   await page.screenshot({ path: `${OUT}/1-hoy.png`, fullPage: true });
@@ -52,11 +47,11 @@ try {
 
   // 2) Agregar al calendario desde el héroe (descarga .ics)
   await page.click('.tabbar [data-vista=hoy]');
-  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('.hero [data-ics]')]);
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('.plano [data-ics]')]);
   const ics = fs.readFileSync(await dl.path(), 'utf8');
   ok(dl.suggestedFilename() === 'parcial-de-geomatica.ics', `nombre del archivo: ${dl.suggestedFilename()}`);
   ok(ics.includes('SUMMARY:Parcial de Geomática') && ics.includes('DTSTART;TZID=America/Panama:20261120T102000') && ics.includes('TRIGGER:-P1D'), '.ics del parcial correcto');
-  ok((await page.textContent('.hero')).includes('Ya está en el calendario'), 'héroe marca "Ya está en el calendario"');
+  ok((await page.textContent('.plano')).includes('En tu calendario'), 'la próxima queda marcada "En tu calendario"');
 
   // 3) Nueva evaluación con el botón +
   await page.click('#fab');
@@ -137,12 +132,14 @@ try {
   // 7) Avisos: jueves 19 nov 10:30 (1 día antes del parcial de Geomática) con notificaciones permitidas
   ({ ctx, page, errores } = await nuevo({ permissions: ['notifications'] }));
   await page.goto(BASE + '?ahora=2026-11-19T10:30');
-  await page.waitForSelector('.aviso');
-  ok((await page.textContent('.aviso')).includes('Parcial de Geomática'), 'aviso en pantalla: Parcial de Geomática mañana');
+  await page.waitForSelector('.hero');
+  ok((await page.textContent('.hero')).includes('Parcial de Geomática') && !/Parcial de Geomática/.test((await page.locator('.aviso').allTextContents()).join()), 'lo que ya está en el panel no se repite como aviso');
   ok((await page.textContent('#v-hoy')).includes('Hoy no tienes clases'), 'jueves: sin clases');
   await page.waitForTimeout(800);
   const mostrados = await page.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('cronograma.v1')).mostrados));
   ok(mostrados.some(k => k.startsWith('p-geo|') && k.endsWith('|1440')), 'aviso de 1 día notificado una sola vez');
+  await page.goto(BASE + '?ahora=2026-12-15T14:49'); await page.reload(); await page.waitForSelector('.aviso');
+  ok((await page.textContent('.aviso')).includes('Semestral de Geomática'), 'aviso de lo que viene después');
   await page.click('[data-visto]');
   ok(await page.locator('.aviso:not(.info)').count() === 0, 'aviso cerrado');
   await page.screenshot({ path: `${OUT}/8-jueves.png`, fullPage: true });
@@ -153,7 +150,7 @@ try {
   ({ ctx, page, errores } = await nuevo({ colorScheme: 'dark' }));
   await page.goto(BASE + '?ahora=2026-11-20T11:00');
   await page.waitForSelector('.hero');
-  ok((await page.textContent('.hero')).includes('En curso'), 'viernes 11:00: parcial en curso');
+  ok((await page.textContent('.hero')).includes('Ahora'), 'viernes 11:00: parcial en curso');
   ok((await page.textContent('#v-hoy')).includes('Ahora'), 'clase de ahora marcada');
   await page.screenshot({ path: `${OUT}/9-viernes-oscuro.png`, fullPage: true });
   await page.goto(BASE + '?ahora=2026-11-25T09:00#agenda');
@@ -209,7 +206,7 @@ try {
 } catch (e) {
   console.log('FALLA excepción: ' + e.stack); fallos++;
 } finally {
-  await browser.close(); srv.kill();
+  await browser.close(); srv.close();
 }
 console.log(fallos ? `\n${fallos} falla(s)` : '\nTodo bien');
 process.exit(fallos ? 1 : 0);

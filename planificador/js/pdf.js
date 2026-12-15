@@ -39,3 +39,15 @@ export async function itemsDePDF(file) {
   doc.destroy?.();
   return out;
 }
+
+// Primera página como imagen, para leer con OCR un PDF que es un escaneo.
+export async function lienzoDePDF(file) {
+  const lib = await pdfjs();
+  const doc = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false }).promise;
+  const page = await doc.getPage(1), v1 = page.getViewport({ scale: 1 });
+  const viewport = page.getViewport({ scale: 2400 / v1.width });
+  const c = document.createElement('canvas'); c.width = Math.round(viewport.width); c.height = Math.round(viewport.height);
+  await page.render({ canvasContext: c.getContext('2d'), viewport }).promise;
+  doc.destroy?.();
+  return c;
+}

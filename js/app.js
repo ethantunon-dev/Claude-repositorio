@@ -83,4 +83,4 @@ async function main() {
   requestPersist();
 }
 
-main().catch(e => { console.error(e); toast('⚠️ Error al iniciar: ' + e.message, 6000); });
+main().catch(e => { console.error(e); toast('Error al iniciar: ' + e.message, 6000); });

@@ -106,7 +106,7 @@ async function run() {
   } catch (e) {
     console.error(e);
     setProgress(pr, 0, 'Error');
-    toast('⚠️ ' + (navigator.onLine ? (e.message || 'Error en el OCR') : 'Sin conexión: conéctate una vez para descargar el OCR'), 4500);
+    toast('' + (navigator.onLine ? (e.message || 'Error en el OCR') : 'Sin conexión: conéctate una vez para descargar el OCR'), 4500);
     if (worker) { try { await worker.terminate(); } catch { } worker = null; }
   } finally { btn.disabled = false; }
 }

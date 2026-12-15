@@ -2,7 +2,7 @@
 // hojas inferiores para ver y editar, avisos dentro de la app y exportación al calendario.
 import * as L from './logic.js';
 import { datosIniciales } from './seed.js';
-import { parseHorarioUTP, parseSemestrales, emparejar, nombreBonito } from './importar.js';
+import { parseHorarioUTP, parseSemestrales, emparejar, nombreBonito, normalizarFotoHorario, filasDeFotoSemestrales } from './importar.js';
 
 const KEY = 'cronograma.v1';
 const $ = (s, r = document) => r.querySelector(s);
@@ -124,65 +124,68 @@ function textoCuenta(ms) {
   return `<span class="n">${c.m}</span> <span class="u">min</span>`;
 }
 
+// Último día de clases ya pasado: no se muestran clases, aunque el horario siga guardado.
+const sinClases = now => { const f = L.parseYMD(S.ajustes.finClases); return !!f && L.startOfDay(now) > f; };
+const proxima = now => L.proximoExamen(S.evals, now) || L.proximaEval(S.evals, now);
+
 function heroHTML(now) {
-  if (!S.materias.length) return `<section class="hero vacio"><p class="hero-t">Empieza ${esc(S.semestre || 'el semestre')}</p>
-    <p class="muted">Importa el PDF de tu horario de la UTP y se arman solas tus materias y clases.</p>
-    <div class="hero-acc"><button type="button" class="btn primario" data-accion="importar-pdf">${icon('subir')}Importar horario (PDF)</button><button type="button" class="btn suave" data-accion="nueva-materia">Agregar materia</button></div></section>`;
-  const e = L.proximoExamen(S.evals, now) || L.proximaEval(S.evals, now);
-  if (!e) return `<section class="hero vacio"><p class="hero-t">No tienes exámenes ni entregas pendientes.</p><p class="muted">Toca <b>+</b> para agregar uno.</p></section>`;
+  if (!S.materias.length) return `<section class="plano vacio"><h2 class="hero-t">Empieza ${esc(S.semestre || 'el semestre')}</h2>
+    <p class="muted">Sube una foto o el PDF de tu horario y se arman solas tus materias y clases.</p>
+    <div class="hero-acc"><button type="button" class="btn primario" data-accion="importar-pdf">${icon('subir')}Subir horario</button><button type="button" class="btn suave" data-accion="nueva-materia">Agregar materia</button></div></section>`;
+  const e = proxima(now);
+  if (!e) return sinClases(now) ? `<section class="plano vacio"><h2 class="hero-t">Terminaste ${esc(S.semestre || 'el semestre')}</h2><p class="muted">No queda nada pendiente. Cuando tengas el horario nuevo, empieza el siguiente semestre.</p>
+      <div class="hero-acc"><button type="button" class="btn primario" data-accion="nuevo-semestre">Empezar semestre nuevo</button></div></section>`
+    : '<section class="plano vacio"><h2 class="hero-t">Nada pendiente</h2><p class="muted">Agrega un examen o una entrega con el botón de arriba.</p></section>';
   const m = mat(e.materiaId), ini = L.inicioDe(e), fin = L.finDe(e);
-  const enCurso = ini <= now && now < fin;
-  const fer = L.feriado(e.fecha);
-  return `<section class="hero" style="${colorVar(m)}" aria-label="Próxima evaluación">
-    <p class="hero-cuenta" id="heroCuenta">${enCurso ? '<span class="n">Ahora</span>' : textoCuenta(ini - now)}</p>
-    <h2 class="hero-t"><i class="hito grande" aria-hidden="true"></i>${enCurso ? 'En curso: ' : 'para el '}${esc(L.tituloDe(e, m))}</h2>
-    <p class="hero-cuando">${cap(L.fechaLarga(ini))}, ${H(e.ini)}${e.fin ? ` a ${H(e.fin)}` : ''}${e.aula ? `<br>Aula ${esc(e.aula)}` : ''}</p>
+  const enCurso = ini <= now && now < fin, fer = L.feriado(e.fecha), cal = estadoCal(e), dif = L.diasEntre(now, ini);
+  const cuando = dif === 0 ? 'Hoy' : dif === 1 ? 'Mañana, ' + L.fechaLarga(ini) : cap(L.fechaLarga(ini));
+  return `<section class="plano" style="${colorVar(m)}" aria-label="Próxima evaluación">
+    <button type="button" class="hero" data-ev="${esc(e.id)}">
+      <span class="hero-t">${esc(L.tituloDe(e, m))}</span>
+      <span class="hero-cuenta" id="heroCuenta">${enCurso ? '<span class="n">Ahora</span>' : textoCuenta(ini - now)}</span>
+      <span class="hero-cuando">${cuando}<br>${H(e.ini)}${e.fin ? ` a ${H(e.fin)}` : ''}${e.aula ? `, <span class="nw">aula ${esc(e.aula)}</span>` : ''}</span>
+    </button>
     ${e.fechaTBD || e.horaTBD || fer ? `<p class="hero-aviso">${[e.fechaTBD ? 'Fecha por confirmar' : e.horaTBD ? 'Hora por confirmar' : '', fer ? `Ese día es feriado (${esc(fer)})` : ''].filter(Boolean).join('. ')}</p>` : ''}
-    <div class="hero-acc">
-      <button type="button" class="btn primario" data-ics="${esc(e.id)}">${icon(estadoCal(e) === 'ok' ? 'calOk' : 'cal')}${estadoCal(e) === 'ok' ? 'Ya está en el calendario' : 'Agregar al calendario'}</button>
-      <button type="button" class="btn suave" data-ev="${esc(e.id)}">Ver detalles</button>
-    </div>
+    ${cronogramaHTML(now, e)}
+    ${cal === 'ok' ? `<p class="hero-est">${icon('calOk')}En tu calendario, con alarma</p>` : `<div class="hero-acc"><button type="button" class="btn primario" data-ics="${esc(e.id)}">${icon('cal')}${cal === 'cambio' ? 'Actualizar en el calendario' : 'Poner alarma en el calendario'}</button></div>`}
   </section>`;
 }
 
-function cronogramaHTML(now) {
+// Línea de tiempo a escala: de hoy al último examen, en semanas completas (2 a 8).
+function cronogramaHTML(now, prox) {
   const hoy = L.startOfDay(now);
   const pend = L.ordenarEvals(S.evals.filter(e => !e.hecho && L.finDe(e) > now));
-  // 5 semanas, o hasta el último examen pendiente (máximo 8 semanas)
-  let n = 35;
-  const ultimoEx = pend.filter(e => L.ES_EXAMEN.has(e.tipo)).map(e => L.diasEntre(hoy, L.inicioDe(e))).reduce((a, b) => Math.max(a, b), 0);
-  if (ultimoEx + 3 > n) n = Math.min(56, ultimoEx + 3);
+  const dia = e => L.diasEntre(hoy, L.inicioDe(e));
+  const ultimo = pend.filter(e => L.ES_EXAMEN.has(e.tipo)).map(dia).reduce((a, b) => Math.max(a, b), dia(prox));
+  const n = Math.min(56, Math.max(14, Math.ceil((ultimo + 1) / 7) * 7)), corto = n <= 14;
+  let hayFer = false;
   const dias = [];
   for (let i = 0; i < n; i++) {
-    const d = L.addDays(hoy, i), dow = d.getDay();
-    const fer = L.feriado(L.ymd(d));
-    // "hoy" el primer día; los lunes, el número (y el mes si es el primer lunes del mes); nada si choca con "hoy"
+    const d = L.addDays(hoy, i), dow = d.getDay(), fer = L.feriado(L.ymd(d));
+    if (fer) hayFer = true;
     let marca = '';
-    if (i === 0) marca = 'hoy';
-    else if (dow === 1 && i >= 3) marca = d.getDate() <= 7 ? `${d.getDate()} ${L.MESES_CORTO[d.getMonth()]}` : String(d.getDate());
+    if (i === 0) marca = corto ? String(d.getDate()) : 'hoy';
+    else if (corto) marca = String(d.getDate());
+    else if (dow === 1 && i >= 3 && i < n - 2) marca = d.getDate() <= 7 ? `${d.getDate()} ${L.MESES_CORTO[d.getMonth()]}` : String(d.getDate());
     dias.push(`<span class="cd ${dow === 0 || dow === 6 ? 'fin' : ''} ${fer ? 'fer' : ''} ${i === 0 ? 'hoy' : ''}" title="${esc(L.fechaCorta(d) + (fer ? ', ' + fer : ''))}">${marca ? `<em>${marca}</em>` : ''}</span>`);
   }
   const usados = {};
+  let hayEx = false, hayEnt = false;
   const hitos = pend.map(e => {
-    const i = L.diasEntre(hoy, L.inicioDe(e));
+    const i = dia(e);
     if (i < 0 || i >= n) return '';
-    const ex = L.ES_EXAMEN.has(e.tipo), fila = ex ? 0 : 1;
-    const k = `${i}|${fila}`; const apil = usados[k] = (usados[k] ?? -1) + 1;
+    const ex = L.ES_EXAMEN.has(e.tipo), k = `${i}|${ex}`, apil = usados[k] = (usados[k] ?? -1) + 1;
+    if (ex) hayEx = true; else hayEnt = true;
     const m = mat(e.materiaId);
-    return `<button type="button" class="hito-b ${ex ? 'ex' : ''} ${e.tipo === 'semestral' ? 'sem' : ''}" data-ev="${esc(e.id)}" style="${colorVar(m)}; --x:${(i + .5) / n * 100}%; --apil:${apil}" aria-label="${esc(L.tituloDe(e, m) + ', ' + L.fechaCorta(L.inicioDe(e)))}"><i></i></button>`;
+    return `<button type="button" class="hito-b ${ex ? 'ex' : ''}" data-ev="${esc(e.id)}" style="${colorVar(m)}; --x:${(i + .5) / n * 100}%; --apil:${apil}" aria-label="${esc(L.tituloDe(e, m) + ', ' + L.fechaCorta(L.inicioDe(e)))}"><i></i></button>`;
   }).join('');
-  // tramo de semestrales
-  const sems = pend.filter(e => e.tipo === 'semestral').map(e => L.diasEntre(hoy, L.inicioDe(e))).filter(i => i >= 0 && i < n);
-  const tramo = sems.length >= 2 ? `<span class="tramo" style="--a:${Math.min(...sems) / n * 100}%; --b:${(Math.max(...sems) + 1) / n * 100}%"><span>Semestrales</span></span>` : '';
-  return `<section class="bloque plano" aria-label="Cronograma de las próximas semanas">
-    <div class="bloque-h"><h3>Cronograma</h3><span class="muted small">${Math.round(n / 7)} semanas</span></div>
-    <div class="crono" style="--n:${n}">
-      ${tramo}
+  const xp = (dia(prox) + .5) / n * 100;
+  return `<div class="crono ${corto ? 'corto' : ''} ${hayEnt ? 'con-ent' : ''}" style="--n:${n}" aria-label="Cronograma de las próximas ${n / 7} semanas">
+      ${dia(prox) > 0 ? `<span class="cota" style="--a:${.5 / n * 100}%; --b:${xp}%"></span>` : ''}
       <div class="crono-hitos">${hitos}</div>
       <div class="crono-dias">${dias.join('')}</div>
     </div>
-    <p class="leyenda small muted"><span><i class="lg ex"></i>Examen</span><span><i class="lg"></i>Entrega</span><span><i class="lg fer"></i>Feriado</span></p>
-  </section>`;
+    ${hayEnt || hayFer ? `<p class="leyenda small muted">${hayEx ? '<span><i class="lg ex"></i>Examen</span>' : ''}${hayEnt ? '<span><i class="lg"></i>Entrega</span>' : ''}${hayFer ? '<span><i class="lg fer"></i>Feriado</span>' : ''}</p>` : ''}`;
 }
 
 function filaClase(c, now, esHoy) {
@@ -196,15 +199,19 @@ function filaClase(c, now, esHoy) {
 }
 
 function clasesHoyHTML(now) {
-  const { hoy } = L.claseAhora(S.clases, now);
+  if (!S.clases.length || sinClases(now)) return '';
+  const fer = L.feriado(L.ymd(now));
+  const hoy = fer ? [] : L.claseAhora(S.clases, now).hoy;
   const t = now.getHours() * 60 + now.getMinutes();
   const quedan = hoy.filter(c => L.minutos(c.fin) > t);
   if (hoy.length && quedan.length) {
     return `<section class="bloque"><div class="bloque-h"><h3>Clases de hoy</h3><span class="muted small">${hoy.length} ${hoy.length === 1 ? 'bloque' : 'bloques'}</span></div>
       <ul class="clases">${hoy.map(c => filaClase(c, now, true)).join('')}</ul></section>`;
   }
-  const px = L.proximoDiaConClases(S.clases, now);
-  const tit = hoy.length ? 'Ya no tienes más clases hoy' : 'Hoy no tienes clases';
+  let px = L.proximoDiaConClases(S.clases, now);
+  for (let k = 0; px && L.feriado(L.ymd(px.fecha)) && k < 7; k++) px = L.proximoDiaConClases(S.clases, px.fecha); // saltar feriados
+  if (px && sinClases(px.fecha)) px = null;
+  const tit = fer ? `Hoy es feriado: ${esc(fer)}` : hoy.length ? 'Ya no tienes más clases hoy' : 'Hoy no tienes clases';
   if (!px) return `<section class="bloque"><div class="bloque-h"><h3>${tit}</h3></div></section>`;
   const cuando = L.diasEntre(now, px.fecha) === 1 ? 'Mañana' : cap(L.fechaLarga(px.fecha));
   return `<section class="bloque"><div class="bloque-h"><h3>${tit}</h3><span class="muted small">${cuando}</span></div>
@@ -212,11 +219,11 @@ function clasesHoyHTML(now) {
 }
 
 function avisosHTML(now) {
-  const parts = [];
+  const parts = [], arriba = proxima(now)?.id; // la próxima ya está en grande: no se repite
   const venc = L.avisosVencidos(S.evals, S.ajustes, now, S.vistos, 24 * 3600e3);
   // un aviso por evaluación (el más reciente)
   const porEval = new Map();
-  for (const a of venc) porEval.set(a.e.id, a);
+  for (const a of venc) if (a.e.id !== arriba) porEval.set(a.e.id, a);
   for (const a of porEval.values()) {
     const m = mat(a.e.materiaId);
     const ini = L.inicioDe(a.e);
@@ -228,24 +235,25 @@ function avisosHTML(now) {
 
 function calBarHTML(now) {
   const sinCal = S.evals.filter(e => !e.hecho && L.finDe(e) > now && estadoCal(e) !== 'ok').length;
-  if (!sinCal) return '';
+  if (sinCal < 2) return ''; // si es una sola, el botón ya está arriba
   return `<section class="calbar" aria-label="Alarmas">
-    <span class="calbar-ic">${icon('campana')}</span>
+    ${icon('campana')}
     <p><b>${sinCal === 1 ? '1 evaluación sin alarma' : `${sinCal} evaluaciones sin alarma`}</b><span>Agrégalas al calendario del teléfono para que suenen aunque la app esté cerrada.</span></p>
-    <div class="calbar-acc"><button type="button" class="btn primario chico" data-accion="ics-todo">Agregar todo</button><button type="button" class="link" data-accion="como-alarmas">Cómo funciona</button></div>
+    <div class="calbar-acc"><button type="button" class="btn chico" data-accion="ics-todo">Agregar todo</button><button type="button" class="link" data-accion="como-alarmas">Cómo funciona</button></div>
   </section>`;
 }
 
 function proximosHTML(now) {
   const lim = L.addDays(L.startOfDay(now), 15);
-  const lista = L.ordenarEvals(S.evals.filter(e => L.pendiente(e, now) && L.inicioDe(e) < lim));
-  return `<section class="bloque"><div class="bloque-h"><h3>Próximos 14 días</h3><button type="button" class="link" data-ir="agenda">Ver todo</button></div>
-    ${lista.length ? `<div class="evs">${lista.map(e => filaEval(e, now)).join('')}</div>` : '<p class="vacio-t">Nada en las próximas dos semanas.</p>'}</section>`;
+  const lista = L.ordenarEvals(S.evals.filter(e => L.pendiente(e, now) && L.inicioDe(e) < lim && e.id !== proxima(now)?.id));
+  if (!S.materias.length) return '';
+  return `<section class="bloque"><div class="bloque-h"><h3>Después</h3><button type="button" class="link" data-ir="agenda">Ver todo</button></div>
+    ${lista.length ? `<div class="evs">${lista.map(e => filaEval(e, now)).join('')}</div>` : '<p class="vacio-t">Nada más en las próximas dos semanas.</p>'}</section>`;
 }
 
 function renderHoy() {
   const now = NOW();
-  $('#v-hoy').innerHTML = avisosHTML(now) + heroHTML(now) + calBarHTML(now) + cronogramaHTML(now) + clasesHoyHTML(now) + proximosHTML(now);
+  $('#v-hoy').innerHTML = avisosHTML(now) + heroHTML(now) + calBarHTML(now) + proximosHTML(now) + clasesHoyHTML(now);
 }
 
 // ---------- vista Agenda ----------
@@ -287,6 +295,7 @@ function renderAgenda() {
 }
 
 // ---------- vista Horario ----------
+let diaSel = 0; // 0 = automático: hoy si hay clases, si no el próximo día que haya
 function renderHorario() {
   const now = NOW();
   const diasCon = new Set(S.clases.map(c => +c.dia));
@@ -302,6 +311,7 @@ function renderHorario() {
   let horas = '';
   for (let m = desde; m <= hasta; m += 60) horas += `<span style="top:${(m - desde) * K}px">${((m / 60) % 12) || 12}</span>`;
   let total = 0;
+  const sel = diaSel || (diasCon.has(hoyDia) ? hoyDia : dias.find(d => d > hoyDia && diasCon.has(d)) || dias.find(d => diasCon.has(d)) || 1);
   const cols = dias.map(d => {
     const bloques = L.unirBloques(L.clasesDelDia(valid, d));
     bloques.forEach(b => { total += L.minutos(b.fin) - L.minutos(b.ini); });
@@ -314,14 +324,14 @@ function renderHorario() {
         <b>${esc(m?.corto || m?.nombre || '')}</b>${h > 46 ? `<small>${esc(b.aula || '')}${b.tipo === 'lab' ? ' · Lab' : ''}</small>` : ''}${h > 70 ? `<small>${L.hora12(b.ini).replace(/ [ap]\. m\./, '')}–${L.hora12(b.fin).replace(/ [ap]\. m\./, '')}</small>` : ''}</button>`;
     }).join('');
     const linea = d === hoyDia && tNow >= desde && tNow <= hasta ? `<i class="hz-ahora" style="top:${(tNow - desde) * K}px"></i>` : '';
-    return `<div class="hz-col ${d === hoyDia ? 'hoy' : ''}">${html}${!bloques.length ? `<span class="hz-libre">${fer ? 'Feriado' : 'Libre'}</span>` : ''}${linea}</div>`;
+    return `<div class="hz-col ${d === hoyDia ? 'hoy' : ''} ${d === sel ? 'sel' : ''}">${html}${!bloques.length ? `<span class="hz-libre">${fer ? 'Feriado' : 'Libre'}</span>` : ''}${linea}</div>`;
   }).join('');
-  const head = dias.map(d => { const f = L.addDays(lunes, d - 1); return `<span class="${d === hoyDia ? 'hoy' : ''}">${cap(L.DIAS_CORTO[d % 7])}<small>${f.getDate()}</small></span>`; }).join('');
+  const head = dias.map(d => { const f = L.addDays(lunes, d - 1); return `<button type="button" data-dia="${d}" class="${d === hoyDia ? 'hoy' : ''} ${d === sel ? 'sel' : ''}" aria-pressed="${d === sel}" aria-label="Ver clases del ${L.DIAS[d % 7]}">${cap(L.DIAS_CORTO[d % 7])}<small>${f.getDate()}</small></button>`; }).join('');
   const fin = L.parseYMD(S.ajustes.finClases);
   const cabecera = `<div class="hz-top"><b>${esc(S.semestre || 'Semestre')}</b><button type="button" class="btn chico suave" data-accion="semestre">Cambiar horario</button></div>`;
   if (!valid.length) {
     $('#v-horario').innerHTML = cabecera + `<div class="bloque vacio-g"><p class="vacio-t">Todavía no tienes clases en este semestre.</p>
-      <div class="fila-btn"><button type="button" class="btn primario" data-accion="importar-pdf">${icon('subir')}Importar horario (PDF de la UTP)</button><button type="button" class="btn" data-accion="nueva-materia">Agregar materia</button></div></div>`;
+      <div class="fila-btn"><button type="button" class="btn primario" data-accion="importar-pdf">${icon('subir')}Subir foto o PDF del horario</button><button type="button" class="btn" data-accion="nueva-materia">Agregar materia</button></div></div>`;
     return;
   }
   $('#v-horario').innerHTML = cabecera + `
@@ -329,12 +339,13 @@ function renderHorario() {
       <div class="hz-head"><span></span>${head}</div>
       <div class="hz-body" style="height:${alto}px"><div class="hz-ejes">${horas}</div>${cols}</div>
     </div>
-    <p class="small muted hz-tot">${Math.floor(total / 60)} h ${total % 60 ? `${total % 60} min ` : ''}de clase a la semana. Toca una clase para ver la materia.</p>
-    <section class="bloque">
+    <section class="bloque"><div class="bloque-h"><h3>${cap(L.DIAS[sel % 7])}</h3><span class="muted small">${Math.floor(total / 60)} h ${total % 60 ? `${total % 60} min ` : ''}a la semana</span></div>
+      ${diasCon.has(sel) ? `<ul class="clases">${L.unirBloques(L.clasesDelDia(valid, sel)).map(c => filaClase(c, now, sel === hoyDia && !sinClases(now))).join('')}</ul>` : '<p class="vacio-t">Sin clases ese día.</p>'}</section>
+    ${sinClases(now) ? `<p class="small muted">Las clases terminaron el ${L.fechaLarga(fin)}. Puedes cambiar esa fecha en Ajustes.</p>` : `<section class="bloque">
       <div class="bloque-h"><h3>Avisos de clase</h3></div>
       <p class="small">Agrega tu horario al calendario del teléfono y te avisa ${+S.ajustes.avisoClase ? `${L.avisoNombre(+S.ajustes.avisoClase)} antes` : 'sin alarma'} de cada clase. Se repite cada semana hasta el ${fin ? L.fechaLarga(fin) : 'fin de clases'} y salta los feriados.</p>
       <div class="fila-btn"><button type="button" class="btn" data-accion="ics-horario">${icon('cal')}Agregar horario al calendario</button><button type="button" class="btn" data-accion="ajustes">Cambiar fecha o aviso</button></div>
-    </section>`;
+    </section>`}`;
 }
 
 // ---------- vista Materias ----------
@@ -343,7 +354,7 @@ function renderMaterias() {
   const aj = S.ajustes;
   if (!S.materias.length) {
     $('#v-materias').innerHTML = `<div class="bloque vacio-g"><p class="vacio-t">No hay materias en ${esc(S.semestre || 'este semestre')}.</p>
-      <div class="fila-btn"><button type="button" class="btn primario" data-accion="importar-pdf">${icon('subir')}Importar horario (PDF de la UTP)</button><button type="button" class="btn" data-accion="nueva-materia">${icon('mas')}Agregar materia</button></div></div>`;
+      <div class="fila-btn"><button type="button" class="btn primario" data-accion="importar-pdf">${icon('subir')}Subir foto o PDF del horario</button><button type="button" class="btn" data-accion="nueva-materia">${icon('mas')}Agregar materia</button></div></div>`;
     return;
   }
   $('#v-materias').innerHTML = `<div class="mats">${S.materias.map(m => {
@@ -928,8 +939,8 @@ function hojaSemestre() {
     <section class="sub">
       <h3>Cambiar el horario</h3>
       <div class="grupo-btn">
-        <button type="button" class="btn primario ancho" data-accion="importar-pdf">${icon('subir')}Importar horario (PDF de la UTP)</button>
-        <button type="button" class="btn ancho" data-accion="semestrales">${icon('cal')}Cargar fechas de semestrales</button>
+        <button type="button" class="btn primario ancho" data-accion="importar-pdf">${icon('subir')}Subir foto o PDF del horario</button>
+        <button type="button" class="btn ancho" data-accion="semestrales">${icon('cal')}Fechas de semestrales (foto o texto)</button>
         <button type="button" class="btn ancho" data-accion="nueva-materia">${icon('mas')}Agregar una materia a mano</button>
       </div>
       <p class="small muted">Para cambiar una sola clase, toca la materia en Materias o en el Horario.</p>
@@ -1010,23 +1021,52 @@ function hojaAviso(titulo, texto) {
     <p>${esc(texto)}</p><div class="fila-btn fin"><button type="button" class="btn" data-accion="semestre">Volver</button></div>`);
 }
 
-function elegirPDF() {
-  const inp = document.createElement('input');
-  inp.type = 'file'; inp.accept = 'application/pdf,.pdf';
-  inp.onchange = () => { const f = inp.files[0]; if (f) importarPDF(f); };
-  inp.click();
+function elegirArchivo(accept) {
+  return new Promise(res => {
+    const inp = document.createElement('input');
+    inp.type = 'file'; inp.accept = accept;
+    inp.onchange = () => res(inp.files[0] || null);
+    inp.click();
+  });
 }
-async function importarPDF(file) {
-  toast('Leyendo el PDF…');
+const elegirPDF = async () => { const f = await elegirArchivo('image/*,application/pdf,.pdf'); if (f) importarHorario(f); };
+
+// Muestra el avance mientras se lee. Si se cierra la hoja, el resultado se descarta.
+let lectura = 0;
+function hojaLeyendo(titulo) {
+  const yo = ++lectura;
+  abrirHoja(`<div class="hoja-h"><h2>${esc(titulo)}</h2><button type="button" class="x" data-cerrar aria-label="Cancelar">${icon('cerrar')}</button></div>
+    <p class="muted" id="leeTxt" role="status">Preparando…</p><progress id="leeBar" max="1" value="0.02"></progress>
+    <p class="small muted">Se lee dentro de tu teléfono. La primera vez descarga el lector (unos 6 MB).</p>`);
+  return {
+    avance: (v, t) => { if (yo !== lectura) return; const b = $('#leeBar'); if (b) { b.value = v; $('#leeTxt').textContent = t + '…'; } },
+    sigue: () => yo === lectura && sheet().open && !!$('#leeBar'),
+  };
+}
+
+const AYUDA_FOTO = 'Usa una captura de pantalla o una foto de frente, derecha y con buena luz, donde se vean los días y las horas completas.';
+async function importarHorario(file) {
+  const esPDF = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+  const ui = hojaLeyendo(esPDF ? 'Leyendo el PDF' : 'Leyendo la foto');
   try {
-    const { itemsDePDF } = await import('./pdf.js');
-    const items = await itemsDePDF(file);
-    if (!items.length) return hojaAviso('No se pudo importar', 'Ese PDF no tiene texto: parece una foto o un escaneo. Usa el PDF "Horario de clases" que descargas de la página de la UTP.');
-    const res = parseHorarioUTP(items);
-    if (!res.clases.length) return hojaAviso('No se pudo importar', 'No encontré un horario en ese PDF. Usa el PDF "Horario de clases" que descargas de la página de la UTP.');
+    let res = null, imagen = file;
+    if (esPDF) {
+      const { itemsDePDF, lienzoDePDF } = await import('./pdf.js');
+      const items = await itemsDePDF(file);
+      if (items.length) res = parseHorarioUTP(items); else imagen = await lienzoDePDF(file);
+    }
+    if (!res) {
+      const { itemsDeFoto } = await import('./foto.js');
+      const crudo = await itemsDeFoto(imagen, ui.avance), items = normalizarFotoHorario(crudo);
+      res = items ? parseHorarioUTP(items, { foto: true }) : { clases: [] };
+      res.foto = true;
+    }
+    if (!ui.sigue()) return;
+    if (!res.clases.length) return hojaAviso('No encontré un horario', res.foto ? AYUDA_FOTO : 'Usa el PDF "Horario de clases" que descargas de la página de la UTP, o una captura de pantalla del horario.');
     hojaVistaHorario(res);
   } catch (e) {
-    hojaAviso('No se pudo importar', e?.propio ? e.message : 'No se pudo leer ese PDF. Prueba descargarlo otra vez.');
+    if (!e?.propio) console.error(e);
+    if (ui.sigue()) hojaAviso('No se pudo leer', e?.propio ? e.message : 'No se pudo leer ese archivo. Prueba con otro.');
   }
 }
 
@@ -1040,7 +1080,7 @@ function hojaVistaHorario(res) {
   const porDia = [1, 2, 3, 4, 5, 6, 7].map(d => ({ d, cl: res.clases.filter(c => c.dia === d) })).filter(x => x.cl.length);
   const nombreDe = key => res.materias.find(m => m.key === key)?.nombre || key;
   abrirHoja(`
-    <div class="hoja-h"><div><p class="small muted">${esc(res.semestre || 'Horario leído del PDF')}</p><h2>${plural(res.materias.length, 'materia', 'materias')} y ${plural(res.clases.length, 'clase', 'clases')}</h2></div><button type="button" class="x" data-cerrar aria-label="Cerrar">${icon('cerrar')}</button></div>
+    <div class="hoja-h"><div><p class="small muted">${esc(res.semestre || (res.foto ? 'Horario leído de la foto' : 'Horario leído del PDF'))}</p><h2>${plural(res.materias.length, 'materia', 'materias')} y ${plural(res.clases.length, 'clase', 'clases')}</h2></div><button type="button" class="x" data-cerrar aria-label="Cerrar">${icon('cerrar')}</button></div>
     <section class="sub">
       <h3>Materias</h3>
       ${S.materias.length ? '<p class="small muted">Revisa a cuál de tus materias corresponde cada una. Así se conservan sus notas y evaluaciones.</p>' : ''}
@@ -1049,16 +1089,28 @@ function hojaVistaHorario(res) {
     </section>
     <section class="sub">
       <h3>Clases</h3>
-      <ul class="imp-cl">${porDia.map(x => `<li><b>${cap(L.DIAS[x.d % 7])}</b>${x.cl.map(c => `<span>${H(c.ini)} a ${H(c.fin)}: ${esc(nombreDe(c.key))}${c.tipo === 'lab' ? ' (lab)' : ''}${c.grupo ? ` (grupo ${esc(c.grupo)})` : ''}${c.aula ? `, <span class="nw">aula ${esc(c.aula)}</span>` : ''}</span>`).join('')}</li>`).join('')}</ul>
+      ${res.foto ? `<p class="nota-warn">Leído de una foto: compara horas, aulas y laboratorios con tu horario y corrige lo que haga falta.</p>
+      <div class="ed-ls">${res.clases.map((c, i) => `<div class="ed-cl" data-cl="${i}"><b>${esc(nombreDe(c.key))}</b><button type="button" class="x" data-quitar-cl aria-label="Quitar esta clase">${icon('cerrar')}</button>
+        <select data-k="dia" aria-label="Día">${[1, 2, 3, 4, 5, 6, 7].map(d => `<option value="${d}" ${d === c.dia ? 'selected' : ''}>${cap(L.DIAS[d % 7])}</option>`).join('')}</select><input data-k="aula" value="${esc(c.aula)}" placeholder="Aula" aria-label="Aula" maxlength="20">
+        <input type="time" data-k="ini" value="${c.ini}" aria-label="Empieza"><input type="time" data-k="fin" value="${c.fin}" aria-label="Termina">
+        <select data-k="tipo" aria-label="Tipo de clase"><option value="teoria">Clase</option><option value="lab" ${c.tipo === 'lab' ? 'selected' : ''}>Laboratorio</option></select></div>`).join('')}</div>` : ''}
+      <ul class="imp-cl" ${res.foto ? 'hidden' : ''}>${porDia.map(x => `<li><b>${cap(L.DIAS[x.d % 7])}</b>${x.cl.map(c => `<span>${H(c.ini)} a ${H(c.fin)}: ${esc(nombreDe(c.key))}${c.tipo === 'lab' ? ' (lab)' : ''}${c.grupo ? ` (grupo ${esc(c.grupo)})` : ''}${c.aula ? `, <span class="nw">aula ${esc(c.aula)}</span>` : ''}</span>`).join('')}</li>`).join('')}</ul>
     </section>
     ${S.clases.length ? `<p class="nota-warn">Se reemplazan las ${S.clases.length} clases que tienes ahora. Las evaluaciones y notas no se tocan.</p>` : ''}
     <p class="form-err" id="imp-err" role="alert" hidden></p>
     <div class="fila-btn fin"><button type="button" class="btn" data-cerrar>Cancelar</button><button type="button" class="btn primario" id="usarHorario">Usar este horario</button></div>`, root => {
+    root.querySelector('.ed-ls')?.addEventListener('click', ev => ev.target.closest('[data-quitar-cl]')?.closest('.ed-cl').remove());
     $('#usarHorario', root).onclick = () => {
+      let leidas = res.clases;
+      if (res.foto) {
+        leidas = $$('.ed-cl', root).map(x => { const v = k => x.querySelector(`[data-k="${k}"]`).value.trim(); return { ...res.clases[+x.dataset.cl], dia: +v('dia'), ini: v('ini'), fin: v('fin'), aula: v('aula'), tipo: v('tipo') }; });
+        const mala = leidas.find(c => Object.keys(L.validarClase(c)).length);
+        if (mala || !leidas.length) { const er = $('#imp-err', root); er.textContent = mala ? `Revisa las horas de ${nombreDe(mala.key)} del ${L.DIAS[mala.dia % 7]}.` : 'No queda ninguna clase.'; er.hidden = false; return; }
+      }
       const eleccion = $$('[data-imp]', root).map(x => x.value);
       const elegidas = eleccion.filter(v => v !== 'nueva');
       if (new Set(elegidas).size !== elegidas.length) {
-        const er = $('#imp-err', root); er.textContent = 'Dos materias del PDF apuntan a la misma materia. Corrige la selección.'; er.hidden = false; return;
+        const er = $('#imp-err', root); er.textContent = 'Dos materias leídas apuntan a la misma materia. Corrige la selección.'; er.hidden = false; return;
       }
       const colores = new Set(S.materias.map(m => m.color));
       const ids = res.materias.map((m, i) => {
@@ -1069,10 +1121,10 @@ function hojaVistaHorario(res) {
         return nm.id;
       });
       const idDe = Object.fromEntries(res.materias.map((m, i) => [m.key, ids[i]]));
-      S.clases = res.clases.map(c => ({ id: uid(), materiaId: idDe[c.key], dia: c.dia, ini: c.ini, fin: c.fin, aula: c.aula, tipo: c.tipo, grupo: c.grupo }));
+      S.clases = leidas.map(c => ({ id: uid(), materiaId: idDe[c.key], dia: c.dia, ini: c.ini, fin: c.fin, aula: c.aula, tipo: c.tipo, grupo: c.grupo }));
       if (res.semestre && !S.evals.length) S.semestre = res.semestre;
       guardar(); renderTodo(); cerrarHoja(); location.hash = 'horario';
-      toast(`Horario importado: ${plural(res.clases.length, 'clase', 'clases')}`);
+      toast(`Horario importado: ${plural(leidas.length, 'clase', 'clases')}`);
     };
   });
 }
@@ -1095,7 +1147,13 @@ function hojaSemestrales() {
   abrirHoja(`
     <div class="hoja-h"><h2>Fechas de semestrales</h2><button type="button" class="x" data-cerrar aria-label="Cerrar">${icon('cerrar')}</button></div>
     <section class="sub">
-      <h3>Pegar el calendario de la UTP</h3>
+      <h3>Desde una foto</h3>
+      <p class="small muted">Sube una captura o foto del calendario de exámenes semestrales. Revisas lo leído antes de guardar.</p>
+      <button type="button" class="btn primario ancho" id="fotoSem">${icon('subir')}Elegir foto</button>
+      <div id="vistaFoto" class="sub" hidden></div>
+    </section>
+    <section class="sub">
+      <h3>Pegar el texto de la página</h3>
       <p class="small muted">En la página de la UTP, selecciona la tabla del calendario de exámenes semestrales, cópiala y pégala aquí. Se llenan las fechas, el aula, el nombre completo, el código y el profesor.</p>
       <label class="sr" for="txtSem">Calendario de semestrales</label>
       <textarea id="txtSem" rows="4" placeholder="8020  HIDRAULICA  8900  1IC133  1-107  07/12/2026  12:50 PM - 02:50 PM  MUÑOZ, LUIS"></textarea>
@@ -1114,26 +1172,44 @@ function hojaSemestrales() {
         <div class="fila-btn fin"><button type="submit" class="btn primario">Guardar fechas</button></div>`
       : '<p class="small muted">Primero importa tu horario o agrega tus materias.</p>'}
     </form>`, root => {
-    $('#leerSem', root).onclick = () => {
-      const filas = parseSemestrales($('#txtSem', root).value);
-      const vista = $('#vistaSem', root);
+    $('#fotoSem', root).onclick = async () => {
+      const file = await elegirArchivo('image/*'); if (!file) return;
+      const vista = $('#vistaFoto', root), b = $('#fotoSem', root);
+      vista.hidden = false; b.disabled = true;
+      vista.innerHTML = '<p class="muted" role="status">Preparando…</p><progress max="1" value="0.02"></progress>';
+      const avance = (v, t) => { if ($('progress', vista)) { $('progress', vista).value = v; $('p', vista).textContent = t + '…'; } };
+      try {
+        const { itemsDeFoto } = await import('./foto.js');
+        pintarFilas(filasDeFotoSemestrales(await itemsDeFoto(file, avance)), vista, true);
+      } catch (e) { console.error(e); vista.innerHTML = `<p class="nota-warn">${esc(e?.propio ? e.message : 'No se pudo leer esa foto. Prueba con otra.')}</p>`; }
+      finally { b.disabled = false; }
+    };
+    $('#leerSem', root).onclick = () => pintarFilas(parseSemestrales($('#txtSem', root).value), $('#vistaSem', root), false);
+    const pintarFilas = (filas, vista, foto) => {
       vista.hidden = false;
+      if (!filas.length && foto) { vista.innerHTML = '<p class="nota-warn">No encontré fechas en esa foto. Usa una captura o una foto de frente donde se vea la tabla completa.</p>'; return; }
       if (!filas.length) { vista.innerHTML = '<p class="nota-warn">No encontré fechas en ese texto. Copia la tabla completa, con las fechas (dd/mm/aaaa) y las horas.</p>'; return; }
       const usados = new Set();
       const pre = filas.map(f => { const m = emparejar(f.nombre, S.materias, usados); if (m) usados.add(m.id); return m ? m.id : 'nueva'; });
       vista.innerHTML = `<div class="imp-ms">${filas.map((f, i) => {
         const d = L.parseYMD(f.fecha);
         return `<label class="imp-m"><span><b>${esc(nombreBonito(f.nombre))}</b><small class="muted">${cap(L.fechaCorta(d))}${f.ini ? `, ${H(f.ini)}` : ''}${f.aula ? `, <span class="nw">aula ${esc(f.aula)}</span>` : ''}${f.docente ? `. ${esc(f.docente)}` : ''}</small></span>
-        <select data-fila="${i}" aria-label="Materia para ${esc(f.nombre)}"><option value="nueva" ${pre[i] === 'nueva' ? 'selected' : ''}>Nueva materia</option>${S.materias.map(x => `<option value="${esc(x.id)}" ${pre[i] === x.id ? 'selected' : ''}>${esc(x.corto || x.nombre)}</option>`).join('')}<option value="omitir">No agregar</option></select></label>`;
-      }).join('')}</div>
-        <label class="check"><input type="checkbox" id="semCompletar" checked><span>Completar nombre completo, código y profesor de cada materia</span></label>
-        <p class="form-err" id="sem-err" role="alert" hidden></p>
-        <div class="fila-btn fin"><button type="button" class="btn primario" id="guardarSem">Guardar ${plural(filas.length, 'semestral', 'semestrales')}</button></div>`;
-      $('#guardarSem', vista).onclick = () => {
+        <select data-fila="${i}" aria-label="Materia para ${esc(f.nombre)}"><option value="nueva" ${pre[i] === 'nueva' ? 'selected' : ''}>Nueva materia</option>${S.materias.map(x => `<option value="${esc(x.id)}" ${pre[i] === x.id ? 'selected' : ''}>${esc(x.corto || x.nombre)}</option>`).join('')}<option value="omitir">No agregar</option></select></label>${foto ? `<div class="ed-cl" data-ed="${i}"><input type="date" data-k="fecha" value="${f.fecha}" aria-label="Fecha"><input data-k="aula" value="${esc(f.aula)}" placeholder="Aula" aria-label="Aula" maxlength="20"><input type="time" data-k="ini" value="${f.ini}" aria-label="Empieza"><input type="time" data-k="fin" value="${f.fin}" aria-label="Termina"></div>` : ''}`;
+      }).join('')}</div>${foto ? '<p class="nota-warn">Leído de una foto: compara fechas, horas y aulas antes de guardar.</p>' : ''}
+        <label class="check"><input type="checkbox" data-completar checked><span>Completar nombre completo, código y profesor de cada materia</span></label>
+        <p class="form-err" data-err role="alert" hidden></p>
+        <div class="fila-btn fin"><button type="button" class="btn primario" data-guardar-sem>Guardar ${plural(filas.length, 'semestral', 'semestrales')}</button></div>`;
+      $('[data-guardar-sem]', vista).onclick = () => {
         const eleccion = $$('[data-fila]', vista).map(x => x.value);
         const elegidas = eleccion.filter(v => v !== 'nueva' && v !== 'omitir');
-        if (new Set(elegidas).size !== elegidas.length) { const er = $('#sem-err', vista); er.textContent = 'Dos filas apuntan a la misma materia. Corrige la selección.'; er.hidden = false; return; }
-        const completar = $('#semCompletar', vista).checked;
+        if (new Set(elegidas).size !== elegidas.length) { const er = $('[data-err]', vista); er.textContent = 'Dos filas apuntan a la misma materia. Corrige la selección.'; er.hidden = false; return; }
+        if (foto) for (const x of $$('[data-ed]', vista)) {
+          const v = k => x.querySelector(`[data-k="${k}"]`).value.trim(), i = +x.dataset.ed;
+          if (eleccion[i] === 'omitir') continue;
+          if (!L.parseYMD(v('fecha')) || (v('fin') && L.minutos(v('fin')) <= L.minutos(v('ini')))) { const er = $('[data-err]', vista); er.textContent = `Revisa la fecha y las horas de ${nombreBonito(filas[i].nombre)}.`; er.hidden = false; return; }
+          Object.assign(filas[i], { fecha: v('fecha'), aula: v('aula'), ini: v('ini'), fin: v('fin') });
+        }
+        const completar = $('[data-completar]', vista).checked;
         const colores = new Set(S.materias.map(m => m.color));
         let n = 0;
         filas.forEach((f, i) => {
@@ -1274,7 +1350,7 @@ function aplicarTema() {
   else if (t === 'oscuro') document.documentElement.dataset.theme = 'dark';
   else delete document.documentElement.dataset.theme;
   const oscuro = t === 'oscuro' || (t === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
-  $('meta[name=theme-color]').setAttribute('content', oscuro ? '#11161E' : '#F2F4F7');
+  $('meta[name=theme-color]').setAttribute('content', oscuro ? '#10181A' : '#F6F9F5');
 }
 
 // ---------- navegación ----------
@@ -1288,7 +1364,7 @@ function mostrarVista() {
 }
 function renderTodo() {
   const now = NOW();
-  $('#hoyFecha').textContent = cap(L.fechaLarga(now));
+  $('#hoyFecha').textContent = now.toLocaleDateString('es-PA', { weekday: 'short', day: 'numeric', month: 'short' }).replace(/[.,]/g, '').replace(/^./, x => x.toUpperCase());
   renderHoy(); renderAgenda(); renderHorario(); renderMaterias();
 }
 
@@ -1307,6 +1383,7 @@ function alClic(ev) {
   if (ds.hecho) { const e = S.evals.find(x => x.id === ds.hecho); if (e) { e.hecho = !e.hecho; guardar(); renderTodo(); toast(e.hecho ? 'Marcada como hecha' : 'Marcada como pendiente'); hojaEval(e.id); } return; }
   if (ds.borrar) { S.evals = S.evals.filter(x => x.id !== ds.borrar); guardar(); renderTodo(); cerrarHoja(); toast('Evaluación eliminada'); return; }
   if (ds.visto) { const now = NOW(); for (const a of L.avisosVencidos(S.evals.filter(e => e.id === ds.visto), S.ajustes, now, S.vistos, 24 * 3600e3)) S.vistos[a.key] = Date.now(); guardar(); renderHoy(); return; }
+  if (ds.dia && t.closest('.hz-head')) { diaSel = +ds.dia; renderHorario(); return; }
   if (ds.filtro) { filtro.estado = ds.filtro; renderAgenda(); return; }
   if (ds.mat && !t.closest('.editables')) return hojaMateria(ds.mat);
   switch (ds.accion) {

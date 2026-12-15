@@ -7,13 +7,13 @@ Viene cargado con el II semestre 2026 (grupo 1IC133). Gratis, sin cuenta, sin an
 
 | Pantalla | Para qué sirve |
 |---|---|
-| **Hoy** | Cuenta regresiva al próximo examen · cronograma de 5 semanas con cada examen y entrega como hito (◆) y los feriados marcados · clases de hoy (o del próximo día con clases) · lo que viene en 14 días · avisos que ya tocaron. |
+| **Hoy** | Cuenta regresiva al próximo examen · línea de tiempo a escala hasta el último examen, con exámenes (◆), entregas y feriados · clases de hoy, mientras dure el periodo de clases · lo que viene en 14 días · avisos que ya tocaron. |
 | **Agenda** | Todas las evaluaciones por semana. Filtros: pendientes, hechas, todas y por materia. Las que ya pasaron sin marcar aparecen arriba. |
-| **Horario** | Semana de clases con la hora actual marcada; los laboratorios van rayados. Botón para mandar el horario al calendario (se repite cada semana hasta el último día de clases y salta los feriados). |
+| **Horario** | Semana de clases con la hora actual marcada; los laboratorios van rayados. Al tocar un día salen sus clases en lista. Botón para mandar el horario al calendario (se repite cada semana hasta el último día de clases y salta los feriados). |
 | **Materias** | Profesor, código y fecha del semestral. **Calificación por rubros**: Parciales, Laboratorio, Talleres, Semestral… (o el nombre que quieras), cada uno con su porcentaje; dentro, las notas que quieras con puntaje y máximo (18 de 20) y cuántas habrá en total. Los parciales, talleres, etc. de la agenda entran solos en su rubro (o se elige en la evaluación). Muestra puntos ganados, % evaluado, promedio, letra (escala UTP) y cuánto necesitas en lo que falta. Sin rubros, se puede usar el porcentaje de cada evaluación. |
-| **+** | Nueva evaluación en pocos toques: la fecha, la hora y el aula se llenan solas con la próxima clase de esa materia. Avisa si el día es feriado. |
+| **Agregar** | Nueva evaluación en pocos toques: la fecha, la hora y el aula se llenan solas con la próxima clase de esa materia. Avisa si el día es feriado. |
 | **Instalar** | Botón arriba a la derecha: instala la app si el navegador lo permite o explica los pasos (vista rápida de Brave/Chrome, iPhone). |
-| **Semestre y horario** | Botón *Cambiar horario* (en Horario, Materias y Ajustes). **Importar el PDF "Horario de clases" de la UTP**: arma materias, clases, aulas, laboratorios y grupos, y en un semestre con datos conserva las materias y sus notas. **Fechas de semestrales**: pegar la tabla del calendario de la UTP (llena fecha, hora, aula, nombre completo, código y profesor) o ponerlas a mano. **Empezar semestre nuevo**: guarda el actual en el historial con sus notas; se puede volver a él. |
+| **Semestre y horario** | Botón *Cambiar horario* (en Horario, Materias y Ajustes). **Subir el horario, en foto, captura o PDF**: arma materias, clases, aulas, laboratorios y grupos, y en un semestre con datos conserva las materias y sus notas. **Fechas de semestrales**: subir una foto de la tabla, pegarla del calendario de la UTP (llena fecha, hora, aula, nombre completo, código y profesor) o ponerlas a mano. Lo leído de una foto se puede corregir antes de guardar. **Empezar semestre nuevo**: guarda el actual en el historial con sus notas; se puede volver a él. |
 | **Ajustes** | Avisos de fábrica por tipo, último día de clases, aviso antes de clase, nota mínima, tema y copia de seguridad (.json). |
 
 ## Alarmas
@@ -30,11 +30,12 @@ Si una evaluación cambia después de mandarla al calendario, su ícono pasa a a
 
 | Archivo | Para qué sirve |
 |---|---|
-| `index.html` | Estructura: cabecera, 4 vistas, barra inferior, botón +, hoja inferior. |
-| `css/styles.css` | Estilos: gris porcelana y azul tinta (claro), azul noche (oscuro), dorado tenue para hoy y feriados. |
+| `index.html` | Estructura: cabecera, 4 vistas, barra inferior, hoja inferior. |
+| `css/styles.css` | Estilos. Ver `MOBILE-DESIGN.md`. |
 | `js/logic.js` | Lógica pura: fechas, avisos, `.ics` (RFC 5545), enlace de Google Calendar, notas, feriados de Panamá (con Carnaval y Viernes Santo calculados). |
 | `js/importar.js` | Lectura del PDF del horario de la UTP (por posición de cada texto) y del calendario de semestrales pegado; empareja con las materias que ya existen. |
 | `js/pdf.js`, `js/pdfjs-worker.mjs` | pdf.js 4.10.38 por CDN (se guarda la primera vez para usarlo sin conexión). |
+| `js/foto.js`, `js/ocr-worker.js` | Lectura de fotos con Tesseract.js 6.0.1 dentro del teléfono (baja unos 6 MB la primera vez). |
 | `js/seed.js` | Datos iniciales del semestre: materias, horario, parciales y semestrales. |
 | `js/app.js` | Interfaz y estado (localStorage). |
 | `sw.js` | Service worker: caché para usarla sin conexión y abrir la evaluación al tocar un aviso. |
@@ -43,8 +44,10 @@ Si una evaluación cambia después de mandarla al calendario, su ícono pasa a a
 ## Pruebas
 
 ```bash
-TZ=America/Panama node --test planificador/tests/logica.test.mjs planificador/tests/importar.test.mjs   # lógica, .ics, feriados e importador
-node planificador/tests/e2e.mjs /tmp/capturas                        # app completa en Chromium (Playwright)
-node planificador/tests/e2e-notas.mjs /tmp/capturas                  # rubros y notas dentro de una materia
-node planificador/tests/e2e-semestre.mjs horario.pdf <node_modules con pdfjs-dist@4.10.38> /tmp/capturas   # semestre nuevo, PDF, semestrales, historial
+TZ=America/Panama node --test planificador/tests/*.test.mjs   # lógica, .ics, feriados, PDF y fotos
+node planificador/tests/e2e.mjs [capturas]                    # app completa (Playwright)
+node planificador/tests/e2e-notas.mjs [capturas]              # rubros y notas
+node planificador/tests/e2e-semestre.mjs horario.pdf          # semestre nuevo, PDF, semestrales, historial
 ```
+
+Las muestras `*-ocr.json` salen de imágenes fabricadas a partir del PDF real, no de fotos tomadas con un teléfono.

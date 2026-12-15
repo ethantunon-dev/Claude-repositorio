@@ -1,18 +1,14 @@
 // Rubros y notas dentro de una materia (Chromium + Playwright). Uso: node planificador/tests/e2e-notas.mjs <capturas>
-import { createRequire } from 'node:module';
-import { spawn } from 'node:child_process';
+import { servir, abrir, SALIDA } from '../../tests/comun.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-const { chromium } = createRequire(import.meta.url)('playwright');
-const OUT = process.argv[2] || '/tmp/capturas';
+const OUT = process.argv[2] || SALIDA;
 fs.mkdirSync(OUT, { recursive: true });
-const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../..');
-const srv = spawn('python3', ['-m', 'http.server', '8770', '--bind', '127.0.0.1'], { cwd: ROOT, stdio: 'ignore' });
-await new Promise(r => setTimeout(r, 800));
+const srv = await servir(8770);
 const BASE = 'http://127.0.0.1:8770/planificador/';
 let fallos = 0;
 const ok = (c, msg) => { console.log((c ? 'ok   ' : 'FALLA') + ' ' + msg); if (!c) fallos++; };
-const browser = await chromium.launch();
+const browser = await abrir();
 const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, timezoneId: 'America/Panama', serviceWorkers: 'block' });
 const page = await ctx.newPage();
 const errores = [];
@@ -127,7 +123,7 @@ try {
 } catch (e) {
   console.log('FALLA excepción: ' + e.stack); fallos++;
 } finally {
-  await browser.close(); srv.kill();
+  await browser.close(); srv.close();
 }
 console.log(fallos ? `\n${fallos} falla(s)` : '\nTodo bien');
 process.exit(fallos ? 1 : 0);

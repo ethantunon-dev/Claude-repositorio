@@ -9,12 +9,14 @@ PWA para escanear pizarras, cuadernos y documentos a PDF desde el celular.
 
 | Pestaña | Funciones |
 |---|---|
-| **Escanear** | Cámara integrada o varias fotos de la galería · detección automática de los 4 bordes · esquinas ajustables con lupa · corrección de perspectiva (homografía con proporción real) · filtros *Original*, *Pizarra blanca*, *Pizarra verde* (invertida) y *B/N documento* · reordenar, rotar y borrar páginas · exportar PDF tamaño Carta o JPG |
+| **Escanear** | Cámara para varias fotos seguidas o galería · **las fotos entran completas y se recortan solo si lo pides** (una hoja o todas) · esquinas ajustables con lupa y corrección de perspectiva · volver a la foto completa · filtros · mover, girar y borrar con deshacer · **nombre del documento editable** · PDF tamaño Carta o JPG |
 | **Texto (OCR)** | Tesseract.js local, español o inglés · copiar texto · *PDF con texto buscable* (imagen + capa de texto invisible) |
 | **PDF** | Unir, dividir por rangos, reordenar y rotar · comprimir en 3 niveles (Alta, Media, WhatsApp/Teams) con tamaño antes → después · firmar: dibujar la firma con el dedo, guardarla y colocarla en cualquier página |
-| **Historial** | Últimos 60 documentos con nombre `Materia_AAAA-MM-DD_n.pdf` · materias editables · compartir con la hoja del sistema (Web Share API), descargar, renombrar, eliminar |
+| **Historial** | Últimos 60 documentos · buscar por nombre o materia · compartir, descargar, renombrar, eliminar · editar la lista de materias |
 
-Foto de pizarra → PDF en 4 toques: **Cámara → disparar → Aceptar → PDF**.
+Las materias se toman de Cronograma si está en el mismo teléfono; las que agregues a mano se conservan.
+
+Foto de pizarra → PDF en 4 toques: **Foto → disparar → Listo → PDF**.
 
 ## Instalar en el celular
 
@@ -58,8 +60,9 @@ No se usa OpenCV: la detección de bordes está escrita en JS (≈100 ms), así 
 
 ```bash
 cd tests
-python3 generar_muestras.py        # 3 fotos sintéticas: pizarra blanca, pizarra verde, hoja impresa
-npm install                        # mismas versiones que la CDN, solo para la prueba
-python3 servidor.py ..  &          # sirve la app en http://127.0.0.1:8080/
-node verificar.mjs                 # 24 comprobaciones con Chromium (Playwright)
+npm install            # Playwright
+node escanear.mjs      # escaneo, recorte, nombre, materias, cámara
+node herramientas.mjs  # OCR, unir, dividir, comprimir, firmar, sin conexión
 ```
+
+`generar_muestras.py` vuelve a crear las 3 fotos sintéticas.

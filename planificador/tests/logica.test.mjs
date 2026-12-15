@@ -127,7 +127,7 @@ test('archivo .ics: formato RFC 5545', () => {
   const largo = 'DESCRIPTION:' + 'ñandú áéíóú '.repeat(20);
   const fold = L.icsFold(largo);
   assert.equal(fold.split('\r\n').map((l, i) => i ? l.slice(1) : l).join(''), largo);
-  fs.writeFileSync(process.env.ICS_OUT || '/dev/null', ics);
+  fs.writeFileSync(process.env.ICS_OUT || (process.platform === 'win32' ? 'NUL' : '/dev/null'), ics);
 });
 
 test('rubros: porcentajes, notas sobre un máximo y lo que falta', () => {

@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Escáner Libre</title>
   <meta name="description" content="Escanea pizarras, cuadernos y documentos a PDF. Gratis, sin cuenta, sin anuncios y sin conexión.">
-  <meta name="theme-color" content="#F4F6F9" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#0E1116" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#F6F8F5" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#101512" media="(prefers-color-scheme: dark)">
   <meta name="color-scheme" content="light dark">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
@@ -54,11 +54,12 @@
     <symbol id="i-install" viewBox="0 0 24 24"><path d="M12 3v11M8 10l4 4 4-4M5 17v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2"/></symbol>
     <symbol id="i-wand" viewBox="0 0 24 24"><path d="m4 20 11-11M14 4l1 2 2 1-2 1-1 2-1-2-2-1 2-1zM19 11l.7 1.3L21 13l-1.3.7L19 15l-.7-1.3L17 13l1.3-.7z"/></symbol>
     <symbol id="i-full" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="1"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></symbol>
     <symbol id="i-flash" viewBox="0 0 24 24"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></symbol>
   </svg>
 
   <header class="topbar">
-    <div class="brand"><img src="icons/icon.svg" alt="" width="28" height="28"><span>Escáner Libre</span></div>
+    <div class="brand"><img src="icons/icon.svg" alt="" width="32" height="32"><span>Escáner Libre</span></div>
     <span id="offlineBadge" class="badge" hidden>Sin conexión</span>
     <button id="installBtn" class="icon-btn" hidden aria-label="Instalar app"><svg><use href="#i-install"/></svg></button>
     <button id="themeBtn" class="icon-btn" aria-label="Cambiar tema"><svg><use href="#i-auto"/></svg></button>
@@ -67,12 +68,16 @@
   <main>
     <!-- ============ ESCANEAR ============ -->
     <section id="view-scan" class="view active" aria-label="Escanear">
-      <!-- Cajetín, como el de los planos: materia, hojas y nombre del próximo PDF -->
-      <div class="cajetin">
-        <label class="cj cj-materia"><span class="cj-k">Materia</span>
-          <select id="materiaSel" aria-label="Materia"></select></label>
-        <div class="cj cj-hojas"><span class="cj-k">Hojas</span><b id="cjHojas">0</b></div>
-        <div class="cj cj-file"><span class="cj-k">Se guardará como</span><b id="cjFile">…</b></div>
+      <!-- Documento que se está armando: nombre (tocar para cambiarlo), materia y hojas -->
+      <div class="doc">
+        <button type="button" class="doc-n" data-act="name" aria-describedby="docAyuda">
+          <b id="cjFile">…</b><svg><use href="#i-pen"/></svg>
+        </button>
+        <span id="docAyuda" class="sr">Toca para cambiar el nombre</span>
+        <div class="doc-m">
+          <label class="doc-sel"><span class="sr">Materia</span><select id="materiaSel"></select><svg><use href="#i-down"/></svg></label>
+          <span id="cjHojas" class="muted">0 hojas</span>
+        </div>
       </div>
 
       <div id="scanEmpty" class="empty-hero">
@@ -87,16 +92,15 @@
         <p class="hero-note">Todo se procesa en tu teléfono: sin cuenta, sin anuncios y sin marca de agua.</p>
       </div>
 
-      <p id="scanHint" class="hint" hidden>Toca una hoja para elegir filtro, girarla o ajustar los bordes.</p>
+      <p id="scanHint" class="hint" hidden>Las fotos entran completas. Toca una hoja para recortarla, girarla o ponerle un filtro.</p>
       <div id="pageList" class="page-grid" aria-live="polite"></div>
 
       <div id="scanBar" class="action-bar" hidden>
         <button class="btn" data-act="camera" aria-label="Añadir con cámara"><svg><use href="#i-cam"/></svg><span>Foto</span></button>
         <button class="btn" data-act="gallery" aria-label="Añadir desde galería"><svg><use href="#i-img"/></svg><span>Galería</span></button>
-        <button class="btn" data-act="exportJpg"><svg><use href="#i-dl"/></svg><span>JPG</span></button>
+        <button class="btn" data-act="more" aria-label="Más opciones"><svg><use href="#i-more"/></svg><span>Más</span></button>
         <button class="btn primary" data-act="exportPdf" id="pdfBtn"><svg><use href="#i-pdf"/></svg><span>PDF</span></button>
       </div>
-      <div id="scanFooter" class="center small" hidden><button class="link-btn danger" data-act="clearPages">Vaciar páginas</button></div>
 
       <input id="fileGallery" type="file" accept="image/*" multiple hidden>
       <input id="fileCamera" type="file" accept="image/*" capture="environment" hidden>
@@ -196,15 +200,10 @@
 
     <!-- ============ HISTORIAL ============ -->
     <section id="view-hist" class="view" aria-label="Historial">
+      <label id="histSearchBox" class="buscar" hidden><span class="sr">Buscar en el historial</span><svg><use href="#i-search"/></svg><input id="histSearch" type="search" placeholder="Buscar por nombre o materia" autocomplete="off"></label>
       <div id="histList" class="hist-list"></div>
-      <details class="card" id="materiasCard">
-        <summary><b>Materias</b> <span class="small muted">(para el nombre automático)</span></summary>
-        <div id="materiaChips" class="chips"></div>
-        <form id="materiaForm" class="row gap">
-          <input id="materiaInput" type="text" placeholder="Nueva materia" maxlength="40" autocomplete="off">
-          <button class="btn" type="submit"><svg><use href="#i-plus"/></svg>Añadir</button>
-        </form>
-      </details>
+      <p id="histNone" class="muted center" hidden>Ningún documento coincide con la búsqueda.</p>
+      <button type="button" class="btn ancho" id="materiasBtn"><svg><use href="#i-pen"/></svg>Editar materias</button>
       <p id="storageInfo" class="small muted center"></p>
     </section>
   </main>
@@ -227,7 +226,7 @@
     <div class="cam-bottom">
       <button class="icon-btn light big" id="camGallery" aria-label="Galería"><svg><use href="#i-img"/></svg></button>
       <button class="shutter" id="camShot" aria-label="Tomar foto"></button>
-      <span class="spacer"></span>
+      <span class="spacer"><button class="btn primary" id="camDone" hidden>Listo</button></span>
     </div>
   </div>
 
@@ -235,8 +234,8 @@
   <div id="cropView" class="overlay crop" hidden>
     <div class="crop-head">
       <button class="btn ghost" id="cropCancel">Cancelar</button>
-      <span id="cropTitle">Ajusta los bordes</span>
-      <button class="btn primary" id="cropOk"><svg><use href="#i-check"/></svg>Aceptar</button>
+      <span id="cropTitle">Recortar</span>
+      <button class="btn primary" id="cropOk"><svg><use href="#i-check"/></svg>Recortar</button>
     </div>
     <div id="cropStage" class="crop-stage">
       <canvas id="cropCanvas"></canvas>
@@ -253,7 +252,7 @@
   <!-- ====== Vista de página ====== -->
   <div id="pageView" class="overlay pageview" hidden>
     <div class="crop-head">
-      <button class="btn ghost" id="pvDelete"><svg><use href="#i-del"/></svg></button>
+      <button class="btn ghost" id="pvDelete" aria-label="Eliminar hoja"><svg><use href="#i-del"/></svg></button>
       <span id="pvTitle">Página</span>
       <button class="btn primary" id="pvDone"><svg><use href="#i-check"/></svg>Listo</button>
     </div>
@@ -267,7 +266,8 @@
       <div class="tool-row">
         <button class="tool" id="pvRotL"><svg><use href="#i-rotl"/></svg><span>Girar izq.</span></button>
         <button class="tool" id="pvRotR"><svg><use href="#i-rot"/></svg><span>Girar der.</span></button>
-        <button class="tool" id="pvCrop"><svg><use href="#i-crop"/></svg><span>Bordes</span></button>
+        <button class="tool" id="pvCrop"><svg><use href="#i-crop"/></svg><span>Recortar</span></button>
+        <button class="tool" id="pvFull" hidden><svg><use href="#i-full"/></svg><span>Foto completa</span></button>
       </div>
     </div>
   </div>

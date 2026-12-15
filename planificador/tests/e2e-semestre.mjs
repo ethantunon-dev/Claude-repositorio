@@ -1,15 +1,11 @@
 // Flujo de semestre nuevo, importar PDF de la UTP, pegar semestrales e historial (Chromium + Playwright).
-// Uso: node planificador/tests/e2e-semestre.mjs <pdf-del-horario> <carpeta-node_modules-con-pdfjs-dist> <capturas>
-import { createRequire } from 'node:module';
-import { spawn } from 'node:child_process';
+// Uso: node planificador/tests/e2e-semestre.mjs <pdf-del-horario> [capturas]   (baja pdf.js de la CDN)
+import { servir, abrir, SALIDA } from '../../tests/comun.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
-const { chromium } = createRequire(import.meta.url)('playwright');
-const [PDF, NM, OUT = '/tmp/capturas'] = process.argv.slice(2);
+const [PDF, OUT = SALIDA] = process.argv.slice(2);
 fs.mkdirSync(OUT, { recursive: true });
-const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../..');
-const srv = spawn('python3', ['-m', 'http.server', '8768', '--bind', '127.0.0.1'], { cwd: ROOT, stdio: 'ignore' });
-await new Promise(r => setTimeout(r, 800));
+const srv = await servir(8768);
 const BASE = 'http://127.0.0.1:8768/planificador/';
 let fallos = 0;
 const ok = (c, msg) => { console.log((c ? 'ok   ' : 'FALLA') + ' ' + msg); if (!c) fallos++; };
@@ -22,14 +18,8 @@ CODASIG\tASIGNATURA\tCODHORA\tGRUPO\tAULA\tFECHA\tHORA\tDOCENTE
 0074\tINST. ELÉCTRICAS Y MEC. EN OBRAS CIVILES\t8903\t1IC133\t1-107\t16/12/2026\t12:50 PM - 02:50 PM\tATENCIO, PACIFICO
 8329\tELEMENTOS DE GEOMATICA\t8902\t1IC133\t1-107\t18/12/2026\t12:50 PM - 02:50 PM\tMANZANE, MEHIDYS`;
 
-const browser = await chromium.launch();
+const browser = await abrir();
 const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, timezoneId: 'America/Panama', serviceWorkers: 'block' });
-// pdf.js desde node_modules en vez de la CDN (este entorno no tiene internet)
-await ctx.route('https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/**', r => {
-  const rel = new URL(r.request().url()).pathname.replace('/npm/pdfjs-dist@4.10.38/', '');
-  const f = path.join(NM, 'pdfjs-dist', rel);
-  fs.existsSync(f) ? r.fulfill({ path: f, contentType: f.endsWith('.mjs') || f.endsWith('.js') ? 'text/javascript' : 'application/octet-stream', headers: { 'access-control-allow-origin': '*' } }) : r.fulfill({ status: 404 });
-});
 const page = await ctx.newPage();
 const errores = [];
 page.on('pageerror', e => errores.push('pageerror: ' + e.message));
@@ -76,11 +66,11 @@ try {
   await page.click('#sheetBody [data-accion=semestrales]');
   await page.fill('#txtSem', SEM);
   await page.click('#leerSem');
-  await page.waitForSelector('#guardarSem');
+  await page.waitForSelector('#vistaSem [data-guardar-sem]');
   const sel = await page.$$eval('[data-fila]', l => l.map(x => x.options[x.selectedIndex].text));
   ok(JSON.stringify(sel) === JSON.stringify(['Hidráulica', 'Interp. Planos', 'Estructuras II', 'Hormigón I', 'Inst. Eléctr.', 'Elem. Geom.']), 'cada semestral encontró su materia: ' + sel.join(', '));
   await page.screenshot({ path: `${OUT}/s3-semestrales.png` });
-  await page.click('#guardarSem');
+  await page.click('#vistaSem [data-guardar-sem]');
   await page.waitForTimeout(200);
   S = await estado();
   const sems = S.evals.filter(e => e.tipo === 'semestral');
@@ -130,7 +120,7 @@ try {
   await page.click('.hz-top [data-accion=semestre]');
   const [fc] = await Promise.all([page.waitForEvent('filechooser'), page.click('#sheetBody [data-accion=importar-pdf]')]);
   await fc.setFiles(falso);
-  await page.waitForSelector('.hoja-h h2:has-text("No se pudo importar")', { timeout: 15000 });
+  await page.waitForSelector('.hoja-h h2:has-text("No se pudo leer")', { timeout: 15000 });
   ok((await page.textContent('#sheetBody')).includes('No se pudo abrir ese archivo como PDF'), 'archivo inválido: mensaje claro');
   const anchos = await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
   ok(anchos, 'sin desbordes');
@@ -138,7 +128,7 @@ try {
 } catch (e) {
   console.log('FALLA excepción: ' + e.stack); fallos++;
 } finally {
-  await browser.close(); srv.kill();
+  await browser.close(); srv.close();
 }
 console.log(fallos ? `\n${fallos} falla(s)` : '\nTodo bien');
 process.exit(fallos ? 1 : 0);

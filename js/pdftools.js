@@ -75,7 +75,7 @@ async function addOrgFiles(files) {
       const fi = org.files.length;
       let pdf;
       try { pdf = await openPdfjs(bytes.slice()); }
-      catch (e) { toast(`⚠️ ${f.name}: ${e.name === 'PasswordException' ? 'está protegido con contraseña' : 'no se pudo leer'}`); continue; }
+      catch (e) { toast(`${f.name}: ${e.name === 'PasswordException' ? 'está protegido con contraseña' : 'no se pudo leer'}`); continue; }
       org.files.push({ name: f.name, bytes, color: COLORS[fi % COLORS.length], n: pdf.numPages });
       for (let i = 1; i <= pdf.numPages; i++) {
         busyText(`Leyendo ${f.name}: página ${i} de ${pdf.numPages}…`);
@@ -248,7 +248,7 @@ async function runCompress() {
       if (a === 'dl') downloadBlob(blob, rec.name);
     };
   } catch (e) {
-    console.error(e); setProgress(pr, 0, 'Error'); toast('⚠️ ' + (e.message || 'No se pudo comprimir'));
+    console.error(e); setProgress(pr, 0, 'Error'); toast('' + (e.message || 'No se pudo comprimir'));
   } finally { $('#compRun').disabled = false; }
 }
 

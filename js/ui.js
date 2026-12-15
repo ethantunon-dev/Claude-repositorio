@@ -13,9 +13,16 @@ export function fmtBytes(n) {
 }
 
 let toastT;
-export function toast(msg, ms = 2800) {
+// accion opcional: { texto, fn } (por ejemplo «Deshacer»)
+export function toast(msg, ms = 2800, accion = null) {
   const t = $('#toast');
   t.textContent = msg; t.hidden = false;
+  if (accion) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.textContent = accion.texto;
+    b.onclick = () => { t.hidden = true; accion.fn(); };
+    t.append(b);
+  }
   clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, ms);
 }
 
@@ -30,7 +37,7 @@ export function busyText(text) { $('#busyText').textContent = text; }
 export async function withBusy(text, fn) {
   busy(true, text);
   try { return await fn(); }
-  catch (e) { console.error(e); toast('⚠️ ' + (e.message || 'Algo salió mal')); return undefined; }
+  catch (e) { console.error(e); toast('' + (e.message || 'Algo salió mal')); return undefined; }
   finally { busy(false); }
 }
 

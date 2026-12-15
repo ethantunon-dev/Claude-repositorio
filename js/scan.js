@@ -1,10 +1,11 @@
-// Pestaña Escanear: cámara/galería → bordes → perspectiva → filtro → páginas → PDF/JPG.
+// Pestaña Escanear: cámara/galería → hojas → (recortar, filtro, girar si el usuario lo pide) → PDF/JPG.
+// La foto entra completa: nunca se recorta sola.
 import { $, $$, esc, toast, busy, busyText, withBusy, openSheet, closeSheet, confirmSheet, downloadBlob, shareFiles, canShareFiles, fmtBytes, pickFiles } from './ui.js';
 import { kv } from './db.js';
 import { detectQuad, fullQuad } from './edges.js';
 import { fileToCanvas, makeCanvas, canvasToBlob, renderPage, FILTERS, nextFrame, MAX_SRC, warp, applyFilter, rotateCanvas } from './imaging.js';
 import { getPDFLib } from './libs.js';
-import { saveDoc, nextName, markUsed, getMateria } from './history.js';
+import { saveDoc, nextName, markUsed, getMateria, nombreActual, getNombreManual, setNombreManual, renombrarDoc } from './history.js';
 
 let pages = []; // {id, src:Blob, corners, filter, rotation, out:Blob, w, h, thumb}
 let pending = new Map();
@@ -26,7 +27,8 @@ export async function initScan() {
     else if (a === 'sysCamera') fromSystemCamera();
     else if (a === 'exportPdf') exportPdf();
     else if (a === 'exportJpg') exportJpg();
-    else if (a === 'clearPages') clearPages();
+    else if (a === 'name') nombreSheet();
+    else if (a === 'more') masSheet();
   });
   $('#pageList').addEventListener('click', onPageListClick);
   window.addEventListener('docs-changed', updateCajetin);
@@ -46,42 +48,101 @@ function renderPages() {
   const has = pages.length > 0;
   $('#scanEmpty').hidden = has;
   $('#scanBar').hidden = !has;
-  $('#scanFooter').hidden = !has;
   $('#scanHint').hidden = !has;
   $('#pageList').innerHTML = pages.map((p, i) => `
-    <div class="pcard" data-id="${p.id}">
-      <button class="thumb" data-a="view" aria-label="Ver página ${i + 1}">
+    <div class="pcard hoja" data-id="${p.id}">
+      <button class="thumb" data-a="view" aria-label="Abrir hoja ${i + 1}">
         ${p.thumb ? `<img src="${p.thumb}" alt="">` : ''}
-        <span class="num">Hoja ${i + 1}</span>
-        <span class="tag">${esc(FILTERS[p.filter] || '')}</span>
-        ${pending.has(p.id) ? '<span class="busy-dot"><span class="spinner" style="width:28px;height:28px;border-width:4px"></span></span>' : ''}
+        ${pending.has(p.id) ? '<span class="busy-dot"><span class="spinner chico"></span></span>' : ''}
       </button>
-      <div class="acts">
-        <button data-a="up" aria-label="Mover antes" ${i === 0 ? 'disabled' : ''}><svg><use href="#i-left"/></svg></button>
-        <button data-a="down" aria-label="Mover después" ${i === pages.length - 1 ? 'disabled' : ''}><svg><use href="#i-right"/></svg></button>
-        <button data-a="rot" aria-label="Rotar"><svg><use href="#i-rot"/></svg></button>
-        <button data-a="del" class="del" aria-label="Eliminar"><svg><use href="#i-del"/></svg></button>
+      <div class="pie">
+        <button class="pie-t" data-a="view" tabindex="-1"><b>Hoja ${i + 1}</b><span>${esc(detalleHoja(p))}</span></button>
+        <button class="icon-btn" data-a="menu" aria-label="Opciones de la hoja ${i + 1}"><svg><use href="#i-more"/></svg></button>
       </div>
     </div>`).join('');
   $('#pdfBtn span').textContent = pages.length > 1 ? `PDF (${pages.length})` : 'PDF';
   updateCajetin();
 }
 
+const esCompleta = c => c.every((p, i) => Math.abs(p.x - [0, 1, 1, 0][i]) < 1e-3 && Math.abs(p.y - [0, 0, 1, 1][i]) < 1e-3);
+const detalleHoja = p => [esCompleta(p.corners) ? 'Foto completa' : 'Recortada', p.filter !== 'original' ? FILTERS[p.filter] : ''].filter(Boolean).join(', ');
+
 export async function updateCajetin() {
-  $('#cjHojas').textContent = pages.length;
-  try { $('#cjFile').textContent = await nextName('pdf'); } catch { }
+  $('#cjHojas').textContent = pages.length === 1 ? '1 hoja' : `${pages.length} hojas`;
+  try { $('#cjFile').textContent = await nombreActual(); } catch { }
+}
+
+// Cambiar el nombre antes de guardar
+async function nombreSheet() {
+  const auto = (await nextName('pdf')).replace(/\.pdf$/, ''), m = getMateria();
+  const ideas = ['Apuntes', 'Parcial', 'Taller', 'Laboratorio', 'Tarea'].map(t => m === 'General' ? t : `${m} - ${t}`);
+  const b = openSheet(`<h3>Nombre del documento</h3>
+    <form id="nameForm">
+      <input type="text" id="nameIn" maxlength="80" autocomplete="off" enterkeyhint="done" value="${esc(getNombreManual() || auto)}" aria-label="Nombre del documento">
+      <div class="chips">${ideas.map(t => `<button type="button" class="chip" data-idea="${esc(t)}">${esc(t)}</button>`).join('')}</div>
+      <div class="stack"><button type="submit" class="btn primary">Usar este nombre</button>
+        <button type="button" class="btn" data-auto>Usar el automático</button></div>
+    </form>`);
+  const inp = $('#nameIn', b);
+  setTimeout(() => { inp.focus(); inp.select(); }, 60);
+  b.addEventListener('click', e => {
+    const idea = e.target.closest('[data-idea]');
+    if (idea) { inp.value = idea.dataset.idea; inp.focus(); }
+    else if (e.target.closest('[data-auto]')) { setNombreManual(''); closeSheet(); }
+  });
+  $('#nameForm', b).addEventListener('submit', e => {
+    e.preventDefault();
+    const v = inp.value.trim();
+    setNombreManual(v === auto ? '' : v); closeSheet();
+  });
+}
+
+function masSheet() {
+  const sinRecortar = pages.filter(p => esCompleta(p.corners)).length;
+  const b = openSheet(`<h3>Todas las hojas</h3><div class="stack">
+    <button class="btn" data-m="crop" ${sinRecortar ? '' : 'disabled'}><svg><use href="#i-crop"/></svg>${sinRecortar ? 'Recortar los bordes de todas' : 'Ya están todas recortadas'}</button>
+    <button class="btn" data-m="jpg"><svg><use href="#i-img"/></svg>Guardar como JPG</button>
+    <button class="btn danger" data-m="clear"><svg><use href="#i-del"/></svg>Vaciar hojas</button></div>`);
+  b.addEventListener('click', e => {
+    const m = e.target.closest('[data-m]')?.dataset.m; if (!m) return;
+    closeSheet();
+    if (m === 'crop') recortarTodas(); else if (m === 'jpg') exportJpg(); else clearPages();
+  });
+}
+
+function hojaMenu(p) {
+  const i = pages.indexOf(p), rec = !esCompleta(p.corners);
+  const b = openSheet(`<h3>Hoja ${i + 1}</h3>
+    ${pages.length > 1 ? `<p class="small muted">Mover a la posición</p><div class="chips posiciones">${pages.map((_, k) => `<button class="chip ${k === i ? 'on' : ''}" data-pos="${k}" aria-label="Mover a la posición ${k + 1}">${k + 1}</button>`).join('')}</div>` : ''}
+    <div class="stack">
+      <button class="btn" data-m="crop"><svg><use href="#i-crop"/></svg>${rec ? 'Ajustar el recorte' : 'Recortar'}</button>
+      ${rec ? '<button class="btn" data-m="full"><svg><use href="#i-full"/></svg>Volver a la foto completa</button>' : ''}
+      <button class="btn" data-m="rot"><svg><use href="#i-rot"/></svg>Girar a la derecha</button>
+      <button class="btn danger" data-m="del"><svg><use href="#i-del"/></svg>Eliminar</button>
+    </div>`);
+  b.addEventListener('click', e => {
+    const pos = e.target.closest('[data-pos]'), m = e.target.closest('[data-m]')?.dataset.m;
+    if (!pos && !m) return;
+    closeSheet();
+    if (pos) { pages.splice(pages.indexOf(p), 1); pages.splice(+pos.dataset.pos, 0, p); renderPages(); persist(); }
+    else if (m === 'crop') recortar(p);
+    else if (m === 'full') fotoCompleta(p);
+    else if (m === 'rot') { p.rotation = ((p.rotation || 0) + 90) % 360; reprocess(p); }
+    else quitarHoja(p);
+  });
+}
+
+function quitarHoja(p) {
+  const i = pages.indexOf(p); if (i < 0) return;
+  pages.splice(i, 1); renderPages(); persist();
+  toast('Hoja eliminada', 5000, { texto: 'Deshacer', fn: () => { pages.splice(Math.min(i, pages.length), 0, p); renderPages(); persist(); } });
 }
 
 async function onPageListClick(e) {
   const b = e.target.closest('[data-a]'); if (!b) return;
   const id = b.closest('.pcard').dataset.id, i = pages.findIndex(p => p.id === id), p = pages[i];
   if (!p) return;
-  const a = b.dataset.a;
-  if (a === 'up' && i > 0) { [pages[i - 1], pages[i]] = [pages[i], pages[i - 1]]; renderPages(); persist(); }
-  else if (a === 'down' && i < pages.length - 1) { [pages[i + 1], pages[i]] = [pages[i], pages[i + 1]]; renderPages(); persist(); }
-  else if (a === 'rot') { p.rotation = ((p.rotation || 0) + 90) % 360; reprocess(p); }
-  else if (a === 'del') { pages.splice(i, 1); renderPages(); persist(); toast('Página eliminada'); }
-  else if (a === 'view') openPageView(p);
+  if (b.dataset.a === 'menu') hojaMenu(p); else openPageView(p);
 }
 
 async function reprocess(p) {
@@ -91,7 +152,7 @@ async function reprocess(p) {
     Object.assign(p, { out: r.blob, w: r.w, h: r.h, thumb: r.thumb });
   })();
   pending.set(p.id, job); renderPages();
-  try { await job; } catch (e) { toast('⚠️ No se pudo procesar la página'); console.error(e); }
+  try { await job; } catch (e) { toast('No se pudo procesar la página'); console.error(e); }
   pending.delete(p.id); renderPages(); persist();
   return p;
 }
@@ -115,46 +176,79 @@ function autoDetect(src) {
 
 async function srcToBlob(canvas) { return canvasToBlob(canvas, 'image/jpeg', 0.92); }
 
-// Añade una imagen. interactive=true abre el editor de bordes.
-async function addImage(fileOrCanvas, interactive) {
-  let src = fileOrCanvas instanceof HTMLCanvasElement ? fileOrCanvas : await fileToCanvas(fileOrCanvas, MAX_SRC);
-  const det = autoDetect(src);
-  const corners = det.corners || fullQuad();
-  // el filtro NO se elige solo: la hoja empieza en «Original»
-  const page = { id: uid(), corners, filter: 'original', rotation: 0, detected: !!det.corners };
-  if (interactive) {
-    const r = await openCrop(src, page);
-    if (!r) return null;
-    src = r.src; page.corners = r.corners;
-  }
-  busy(true, 'Corrigiendo perspectiva…');
-  try {
-    page.src = await srcToBlob(src);
-    const r = await renderPage(src, page);
-    Object.assign(page, { out: r.blob, w: r.w, h: r.h, thumb: r.thumb });
-    pages.push(page); renderPages(); persist();
-  } finally { busy(false); }
+// Añade la foto completa, sin recortar ni filtrar.
+async function addImage(fileOrCanvas) {
+  const src = fileOrCanvas instanceof HTMLCanvasElement ? fileOrCanvas : await fileToCanvas(fileOrCanvas, MAX_SRC);
+  const page = { id: uid(), corners: fullQuad(), filter: 'original', rotation: 0 };
+  page.src = await srcToBlob(src);
+  const r = await renderPage(src, page);
+  Object.assign(page, { out: r.blob, w: r.w, h: r.h, thumb: r.thumb });
+  pages.push(page); renderPages(); persist();
   return page;
+}
+
+// ---------- recortar (solo cuando el usuario lo pide) ----------
+const girarEsquinas = (c, veces) => { for (let k = 0; k < veces; k++) { const f = p => ({ x: 1 - p.y, y: p.x }); c = [f(c[3]), f(c[0]), f(c[1]), f(c[2])]; } return c; };
+
+// Abre el editor. Si la hoja está completa propone los bordes que detecte; no cambia nada hasta «Recortar».
+async function recortar(p) {
+  const listo = await withBusy('Buscando los bordes…', async () => {
+    await nextFrame();
+    const giro = ((p.rotation || 0) % 360 + 360) % 360;
+    const src = rotateCanvas(await fileToCanvas(p.src, MAX_SRC), giro);
+    let corners = girarEsquinas(p.corners, giro / 90), detected;
+    if (esCompleta(p.corners)) { const d = autoDetect(src); detected = !!d.corners; corners = d.corners || fullQuad(); }
+    return { src, corners, detected, giro };
+  });
+  if (!listo) return false;
+  const r = await openCrop(listo.src, listo);
+  if (!r) return false;
+  await withBusy('Recortando…', async () => {
+    if (listo.giro || r.rotated) { p.src = await srcToBlob(r.src); p.rotation = 0; }
+    p.corners = r.corners;
+    await reprocess(p);
+  });
+  return true;
+}
+
+async function fotoCompleta(p) {
+  const antes = p.corners;
+  p.corners = fullQuad(); await reprocess(p);
+  toast('Foto completa', 5000, { texto: 'Deshacer', fn: async () => { p.corners = antes; await reprocess(p); } });
+}
+
+async function recortarTodas() {
+  const todo = pages.filter(p => esCompleta(p.corners)), hechas = [];
+  busy(true, 'Recortando…');
+  try {
+    for (let i = 0; i < todo.length; i++) {
+      busyText(`Recortando ${i + 1} de ${todo.length}…`); await nextFrame();
+      try {
+        const d = autoDetect(await fileToCanvas(todo[i].src, MAX_SRC));
+        if (d.corners) { todo[i].corners = d.corners; await reprocess(todo[i]); hechas.push(todo[i]); }
+      } catch (e) { console.error(e); }
+    }
+  } finally { busy(false); }
+  const no = todo.length - hechas.length;
+  if (!hechas.length) return toast('No encontré bordes claros. Recorta a mano desde cada hoja.', 4500);
+  toast(`${hechas.length} ${hechas.length === 1 ? 'hoja recortada' : 'hojas recortadas'}${no ? `, ${no} sin bordes claros` : ''}`, 7000,
+    { texto: 'Deshacer', fn: async () => { for (const p of hechas) { p.corners = fullQuad(); await reprocess(p); } } });
 }
 
 async function addFiles(files) {
   files = files.filter(f => f.type.startsWith('image/') || /\.(jpe?g|png|webp|heic|heif|gif|bmp)$/i.test(f.name));
   if (!files.length) return;
-  if (files.length === 1) {
-    try { await addImage(files[0], true); } catch (e) { console.error(e); toast('⚠️ No se pudo abrir la imagen (' + (e.message || 'formato no compatible') + ')'); }
-    return;
-  }
-  let ok = 0, nodet = 0;
-  busy(true, `Procesando 1 de ${files.length}…`);
+  let ok = 0;
+  busy(true, 'Abriendo foto…');
   try {
     for (let i = 0; i < files.length; i++) {
-      busyText(`Procesando ${i + 1} de ${files.length}…`);
+      if (files.length > 1) busyText(`Abriendo ${i + 1} de ${files.length}…`);
       await nextFrame();
-      try { const p = await addImage(files[i], false); if (p) { ok++; if (!p.detected) nodet++; } }
-      catch (e) { console.error(e); }
+      try { await addImage(files[i]); ok++; } catch (e) { console.error(e); }
     }
   } finally { busy(false); }
-  toast(`${ok} páginas añadidas${nodet ? ` · ${nodet} sin bordes detectados (toca para ajustar)` : ''}`, 4000);
+  const mal = files.length - ok;
+  if (mal) toast(mal === 1 ? 'No se pudo abrir una imagen: el formato no es compatible.' : `No se pudieron abrir ${mal} imágenes: el formato no es compatible.`, 4500);
 }
 
 async function fromGallery() { addFiles(await pickFiles($('#fileGallery'))); }
@@ -165,6 +259,7 @@ let stream = null, track = null, torchOn = false;
 function initCamera() {
   $('#camClose').onclick = closeCamera;
   $('#camShot').onclick = shoot;
+  $('#camDone').onclick = closeCamera;
   $('#camGallery').onclick = () => { closeCamera(); fromGallery(); };
   $('#camTorch').onclick = async () => {
     try { torchOn = !torchOn; await track.applyConstraints({ advanced: [{ torch: torchOn }] }); } catch { }
@@ -179,10 +274,16 @@ const CAM_CONSTRAINTS = [
   true,
 ];
 
+function contarCamara() {
+  const n = pages.length;
+  $('#camCount').textContent = n ? `${n} ${n === 1 ? 'hoja' : 'hojas'}` : '';
+}
+
 async function openCamera() {
   if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) return cameraError({ name: 'NoSoportado' });
   $('#cameraView').hidden = false;
-  $('#camCount').textContent = pages.length ? `${pages.length} ${pages.length === 1 ? 'hoja' : 'hojas'}` : '';
+  $('#camDone').hidden = true;
+  contarCamara();
   let lastErr = null;
   for (const video of CAM_CONSTRAINTS) {
     try { stream = await navigator.mediaDevices.getUserMedia({ audio: false, video }); break; }
@@ -242,23 +343,28 @@ function closeCamera() {
   stream = null; track = null; torchOn = false;
 }
 
+// Toma la foto y deja la cámara abierta para la siguiente hoja; se sale con «Listo».
+let disparando = false;
 async function shoot() {
   const v = $('#camVideo');
+  if (disparando) return;
   if (!stream || !v.videoWidth) return toast('La cámara aún se está iniciando…');
-  let canvas;
+  disparando = true; $('#camShot').disabled = true;
+  const cam = $('#cameraView'); cam.classList.remove('flash'); void cam.offsetWidth; cam.classList.add('flash');
   try {
-    if ('ImageCapture' in window) {
-      const blob = await new ImageCapture(track).takePhoto();
-      canvas = await fileToCanvas(blob, MAX_SRC);
+    let canvas;
+    try {
+      if ('ImageCapture' in window) canvas = await fileToCanvas(await new ImageCapture(track).takePhoto(), MAX_SRC);
+    } catch (e) { console.warn('takePhoto falló, uso el fotograma de video', e); }
+    if (!canvas) {
+      const s = Math.min(1, MAX_SRC / Math.max(v.videoWidth, v.videoHeight));
+      canvas = makeCanvas(Math.round(v.videoWidth * s), Math.round(v.videoHeight * s));
+      canvas.getContext('2d').drawImage(v, 0, 0, canvas.width, canvas.height);
     }
-  } catch (e) { console.warn('takePhoto falló, uso el fotograma de video', e); }
-  if (!canvas) {
-    const s = Math.min(1, MAX_SRC / Math.max(v.videoWidth, v.videoHeight));
-    canvas = makeCanvas(Math.round(v.videoWidth * s), Math.round(v.videoHeight * s));
-    canvas.getContext('2d').drawImage(v, 0, 0, canvas.width, canvas.height);
-  }
-  closeCamera();
-  try { await addImage(canvas, true); } catch (e) { console.error(e); toast('⚠️ ' + e.message); }
+    await addImage(canvas);
+    contarCamara(); $('#camDone').hidden = false;
+  } catch (e) { console.error(e); toast('No se pudo guardar la foto. Inténtalo otra vez.'); }
+  finally { disparando = false; $('#camShot').disabled = false; }
 }
 
 // --------- editor de bordes ---------
@@ -293,10 +399,10 @@ function markChips(sel, val) { $$(sel + ' [data-f]').forEach(c => c.classList.to
 function openCrop(src, page) {
   return new Promise(res => {
     Object.assign(crop, { src, corners: page.corners.map(p => ({ ...p })), resolve: res, rotated: false });
-    $('#cropTitle').textContent = page.detected === false ? 'Ajusta las esquinas' : 'Ajusta los bordes';
+    $('#cropTitle').textContent = page.detected === false ? 'Márcalas' : 'Esquinas';
     $('#cropView').hidden = false;
     requestAnimationFrame(layoutCrop);
-    if (page.detected === false) toast('No se detectaron bordes: se usa la imagen completa. Arrastra las esquinas si quieres.', 3500);
+    if (page.detected === false) toast('No encontré los bordes. Arrastra las esquinas hasta la hoja.', 3500);
   });
 }
 
@@ -355,7 +461,7 @@ function cropMove(e) {
   const sx = p.x * src.width, sy = p.y * src.height, span = L.width / (z * v.s);
   lc.fillStyle = '#000'; lc.fillRect(0, 0, L.width, L.height);
   lc.drawImage(src, sx - span / 2, sy - span / 2, span, span, 0, 0, L.width, L.height);
-  lc.strokeStyle = '#3D7BFF'; lc.lineWidth = 2;
+  lc.strokeStyle = '#F2C14E'; lc.lineWidth = 2;
   lc.beginPath(); lc.moveTo(L.width / 2, 0); lc.lineTo(L.width / 2, L.height); lc.moveTo(0, L.height / 2); lc.lineTo(L.width, L.height / 2); lc.stroke();
   const sp = toScreen(p);
   L.style.left = Math.min(r.width - 130, Math.max(10, sp.x - 60 + (sp.x < r.width / 2 ? 80 : -80))) + 'px';
@@ -378,23 +484,14 @@ function initPageView() {
   $('#pvRotR').onclick = async () => { pvPage.rotation = ((pvPage.rotation || 0) + 90) % 360; await withBusy('Rotando…', () => reprocess(pvPage)); showPv(); buildPreviews(); };
   $('#pvCrop').onclick = async () => {
     const p = pvPage;
-    const src = await fileToCanvas(p.src, MAX_SRC);
     $('#pageView').hidden = true;
-    const r = await openCrop(src, p);
+    const ok = await recortar(p);
     $('#pageView').hidden = false;
-    if (!r) return;
-    p.corners = r.corners;
-    await withBusy('Corrigiendo perspectiva…', async () => {
-      if (r.rotated) p.src = await srcToBlob(r.src);
-      await reprocess(p);
-    });
-    showPv(); buildPreviews();
+    if (ok) { showPv(); buildPreviews(); }
   };
+  $('#pvFull').onclick = async () => { await withBusy('Abriendo la foto completa…', () => fotoCompleta(pvPage)); showPv(); buildPreviews(); };
   $('#pvDone').onclick = () => { $('#pageView').hidden = true; pvPage = null; };
-  $('#pvDelete').onclick = async () => {
-    if (!(await confirmSheet('¿Eliminar esta hoja?', 'Eliminar', true))) return;
-    pages = pages.filter(p => p !== pvPage); $('#pageView').hidden = true; pvPage = null; renderPages(); persist();
-  };
+  $('#pvDelete').onclick = () => { const p = pvPage; $('#pageView').hidden = true; pvPage = null; quitarHoja(p); };
 }
 
 // Miniaturas de cada filtro sobre la hoja recortada (en baja resolución, rápido)
@@ -440,6 +537,7 @@ function showPv() {
   $('#pvImg').src = pvUrl;
   $('#pvTitle').textContent = `Hoja ${pages.indexOf(pvPage) + 1} de ${pages.length}`;
   $('#pvAll').hidden = pages.length < 2;
+  $('#pvFull').hidden = esCompleta(pvPage.corners);
 }
 function openPageView(p) {
   pvPage = p; $('#pageView').hidden = false; showPv(); buildPreviews();
@@ -469,7 +567,7 @@ async function exportPdf() {
   if (!pages.length) return;
   await waitPending();
   const rec = await withBusy('Creando PDF…', async () => {
-    const name = await nextName('pdf');
+    const name = await nombreActual();
     const blob = await pagesToPdf(pages, { title: name.replace(/\.pdf$/, '') });
     return saveDoc(blob, { name, pages: pages.length, thumb: pages[0].thumb });
   });
@@ -477,28 +575,31 @@ async function exportPdf() {
 }
 
 export function resultSheet(rec, fromScan = false) {
-  const file = new File([rec.blob], rec.name, { type: 'application/pdf' });
   const b = openSheet(`<h3>${esc(rec.name)}</h3>
     <p class="small muted">${rec.pages ? rec.pages + (rec.pages === 1 ? ' hoja, ' : ' hojas, ') : ''}${fmtBytes(rec.size)}. Guardado en Historial.</p>
     <div class="stack">
       <button class="btn primary" data-r="share"><svg><use href="#i-share"/></svg>Compartir</button>
       <button class="btn" data-r="dl"><svg><use href="#i-dl"/></svg>Descargar</button>
-      ${fromScan ? '<button class="btn" data-r="new"><svg><use href="#i-plus"/></svg>Nuevo escaneo (vaciar páginas)</button>' : ''}
+      <button class="btn" data-r="name"><svg><use href="#i-pen"/></svg>Cambiar el nombre</button>
+      ${fromScan ? '<button class="btn" data-r="new"><svg><use href="#i-plus"/></svg>Empezar otro documento</button>' : ''}
       <button class="btn" data-r="close">Cerrar</button>
     </div>`);
   b.addEventListener('click', async e => {
     const r = e.target.closest('[data-r]')?.dataset.r; if (!r) return;
-    if (r === 'share') shareFiles([file], rec.name);
+    if (r === 'share') shareFiles([new File([rec.blob], rec.name, { type: 'application/pdf' })], rec.name);
     else if (r === 'dl') downloadBlob(rec.blob, rec.name);
-    else if (r === 'new') { pages = []; renderPages(); persist(); closeSheet(); }
+    else if (r === 'name') { await renombrarDoc(rec); resultSheet(rec, fromScan); }
+    else if (r === 'new') { vaciar(); closeSheet(); }
     else closeSheet();
   });
 }
 
+function vaciar() { pages = []; setNombreManual(''); renderPages(); persist(); }
+
 async function exportJpg() {
   if (!pages.length) return;
   if (pending.size) { await waitPending(); }
-  const base = (await nextName('pdf')).replace(/\.pdf$/, '');
+  const base = (await nombreActual()).replace(/\.pdf$/, '');
   markUsed(base + '.jpg');
   const files = pages.map((p, i) => new File([p.out], pages.length > 1 ? `${base}_p${i + 1}.jpg` : `${base}.jpg`, { type: 'image/jpeg' }));
   if (canShareFiles(files)) return shareFiles(files, base);
@@ -507,6 +608,6 @@ async function exportJpg() {
 }
 
 async function clearPages() {
-  if (!(await confirmSheet('¿Vaciar todas las páginas escaneadas? (los PDF del historial no se borran)', 'Vaciar', true))) return;
-  pages = []; renderPages(); persist();
+  if (!(await confirmSheet('¿Vaciar todas las hojas? Los PDF del historial no se borran.', 'Vaciar', true))) return;
+  vaciar();
 }
