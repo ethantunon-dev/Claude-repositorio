@@ -14,6 +14,7 @@ function tesseract() {
   libP ??= new Promise((res, rej) => {
     const s = document.createElement('script');
     s.src = CDN.lib; s.crossOrigin = 'anonymous';
+    s.integrity = 'sha384-r1ru3tcf6FhnCFR4B7pIFG+BhFF9LlFtz/P1y4pblWn3AGs9y3lBx5SKLNf4+rED'; // huella del paquete oficial: si el archivo cambia, no se ejecuta
     s.onload = () => res(window.Tesseract);
     s.onerror = () => { libP = null; s.remove(); rej(propio('Para leer fotos hace falta internet la primera vez. Conéctate y vuelve a intentarlo.')); };
     document.head.append(s);

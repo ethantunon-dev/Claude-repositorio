@@ -40,5 +40,6 @@ Cada app tiene su `MOBILE-DESIGN.md` (raíz y `planificador/`): colores, letras,
 - Datos guardados en el teléfono: IndexedDB `escaner-libre` y localStorage `cronograma.v1`. No cambiar esos nombres ni borrar claves.
 - El Escáner lee las materias de `cronograma.v1` (mismo sitio). Si cambia su forma, ajustar `sincronizarMaterias` en `js/history.js`.
 - Al cambiar archivos, subir `VERSION` en el `sw.js` de esa app; si no, el teléfono sigue con la versión vieja.
+- Seguridad: no quitar la Content-Security-Policy de los `index.html` ni agregarle `unsafe-eval`, `unsafe-inline` en scripts o `*`. Al cambiar una librería de la CDN, actualizar CSP, `PAQUETES`/`HUELLAS` de los dos `sw.js` y los `integrity` (ver "Seguridad" en `README.md`). Texto de usuarios o de archivos importados siempre con `esc()` o `textContent`.
 
 Cada app tiene su `README.md` con la lista de archivos y qué hace cada uno.

@@ -9,11 +9,17 @@ export const CDN = {
   lang: l => `https://cdn.jsdelivr.net/npm/@tesseract.js-data/${l}@1.0.0/4.0.0_best_int`,
 };
 
+// Huella (Subresource Integrity) de los scripts de la CDN: si el archivo cambia, el navegador no lo ejecuta.
+const SRI = {
+  [CDN.pdfLib]: 'sha384-weMABwrltA6jWR8DDe9Jp5blk+tZQh7ugpCsF3JwSA53WZM9/14PjS5LAJNHNjAI',
+  [CDN.tesseract]: 'sha384-r1ru3tcf6FhnCFR4B7pIFG+BhFF9LlFtz/P1y4pblWn3AGs9y3lBx5SKLNf4+rED',
+};
+
 const scripts = {};
 function loadScript(src) {
   if (!scripts[src]) scripts[src] = new Promise((res, rej) => {
     const s = document.createElement('script');
-    s.src = src; s.crossOrigin = 'anonymous'; s.async = true;
+    s.src = src; s.crossOrigin = 'anonymous'; s.integrity = SRI[src]; s.async = true;
     s.onload = res;
     s.onerror = () => { delete scripts[src]; rej(new Error('No se pudo cargar una librería. Conéctate a internet una vez para descargarla.')); };
     document.head.appendChild(s);

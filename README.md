@@ -63,6 +63,17 @@ cd tests
 npm install            # Playwright
 node escanear.mjs      # escaneo, recorte, nombre, materias, cámara
 node herramientas.mjs  # OCR, unir, dividir, comprimir, firmar, sin conexión
+node seguridad.mjs     # CSP y huellas de las librerías (las dos apps, sin internet)
 ```
 
+Todas las pruebas fallan si la Content-Security-Policy bloquea algo de la app.
+Sin internet: `CDN_LOCAL=carpeta` sirve `cdn.jsdelivr.net/npm/...` desde una carpeta con la misma estructura (sacada de los paquetes de npm).
+
 `generar_muestras.py` vuelve a crear las 3 fotos sintéticas.
+
+## Seguridad
+
+- **Content-Security-Policy** (etiqueta `<meta>` en `index.html`): solo corre el código de la app y el de las librerías con versión fija; bloquea código inyectado, `eval` y envíos a otros sitios.
+- **Huellas de las librerías**: `integrity` (SRI) en los scripts de la CDN y tabla `HUELLAS` en `sw.js`, que rechaza cualquier archivo de código de la CDN cuyo SHA-384 no sea el del paquete oficial de npm.
+- **Al cambiar la versión de una librería** hay que actualizar, en las dos apps: las URLs, la CSP de `index.html`, `PAQUETES` y `HUELLAS` de `sw.js` y los `integrity` (`js/libs.js`, `planificador/js/foto.js`). Si se edita el `<script>` en línea de `index.html`, recalcular su `sha256` en la CSP.
+- `node tests/seguridad.mjs` comprueba todo esto sin internet.

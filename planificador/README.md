@@ -49,6 +49,7 @@ node planificador/tests/e2e.mjs [capturas]                    # app completa (Pl
 node planificador/tests/e2e-notas.mjs [capturas]              # rubros y notas
 node planificador/tests/e2e-semestre.mjs horario.pdf          # semestre nuevo, PDF, semestrales, historial
 node planificador/tests/e2e-seguridad.mjs                     # copia (.json) maliciosa: sin código ni líneas coladas en el .ics
+node tests/seguridad.mjs                                      # CSP y huellas de las librerías (ver README de la raíz)
 ```
 
 Las muestras `*-ocr.json` salen de imágenes fabricadas a partir del PDF real, no de fotos tomadas con un teléfono.

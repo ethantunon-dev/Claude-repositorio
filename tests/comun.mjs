@@ -14,4 +14,28 @@ export const servir = puerto => new Promise(ok => { const s = http.createServer(
   r.writeHead(200, { 'content-type': T[path.extname(f)] || 'application/octet-stream' }); r.end(fs.readFileSync(f));
 }).listen(puerto, '127.0.0.1', () => ok(s)); });
 const edge = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
-export const abrir = (args = []) => pw.chromium.launch({ args, executablePath: process.env.NAVEGADOR || (process.platform === 'win32' && fs.existsSync(edge) ? edge : undefined) });
+// Cada contexto vigila la Content-Security-Policy: si la app intenta algo que la CSP bloquea, la prueba falla.
+// CDN_LOCAL=carpeta (opcional, sin internet): sirve cdn.jsdelivr.net/npm/... desde esa carpeta, con la misma
+// estructura (p. ej. carpeta/pdf-lib@1.17.1/dist/pdf-lib.min.js), sacada de los paquetes oficiales de npm.
+export const violacionesCSP = [];
+process.on('exit', () => {
+  if (!violacionesCSP.length) return;
+  console.log('FALLA la CSP bloqueó algo:\n  ' + [...new Set(violacionesCSP)].join('\n  '));
+  process.exitCode = 1;
+});
+const TIPO_CDN = { '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.json': 'application/json' };
+async function vigilar(ctx) {
+  ctx.on('page', p => p.on('console', m => { if (/Content Security Policy/i.test(m.text())) violacionesCSP.push(m.text()); }));
+  const dir = process.env.CDN_LOCAL;
+  if (dir) await ctx.route('https://cdn.jsdelivr.net/npm/**', route => {
+    const f = path.join(dir, decodeURIComponent(new URL(route.request().url()).pathname.slice('/npm/'.length)));
+    if (!f.startsWith(path.resolve(dir)) || !fs.existsSync(f) || !fs.statSync(f).isFile()) return route.fulfill({ status: 404, headers: { 'access-control-allow-origin': '*' } });
+    route.fulfill({ status: 200, body: fs.readFileSync(f), headers: { 'content-type': TIPO_CDN[path.extname(f)] || 'application/octet-stream', 'access-control-allow-origin': '*' } });
+  });
+}
+export async function abrir(args = []) {
+  const b = await pw.chromium.launch({ args, executablePath: process.env.NAVEGADOR || (process.platform === 'win32' && fs.existsSync(edge) ? edge : undefined) });
+  const nuevo = b.newContext.bind(b);
+  b.newContext = async (opts) => { const ctx = await nuevo(opts); await vigilar(ctx); return ctx; };
+  return b;
+}

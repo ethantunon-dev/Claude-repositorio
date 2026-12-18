@@ -2,6 +2,8 @@
 <html lang="es">
 <head>
   <meta charset="utf-8">
+  <!-- Seguridad: solo se ejecuta código de la app y de las librerías con versión fija (ver sw.js). -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-SsqiiJBQTRHkNtFzlI+feZVQ7qqw7k+9rTx6KJOjgT4=' https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/ https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/ https://cdn.jsdelivr.net/npm/tesseract.js@6.0.1/; worker-src 'self' https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/; connect-src 'self' https://cdn.jsdelivr.net/npm/pdfjs-dist@4.10.38/; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'self' blob:; frame-src 'none'; base-uri 'none'; form-action 'none'; manifest-src 'self'">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Escáner Libre</title>
   <meta name="description" content="Escanea pizarras, cuadernos y documentos a PDF. Gratis, sin cuenta, sin anuncios y sin conexión.">
