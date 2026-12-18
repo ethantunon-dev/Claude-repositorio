@@ -20,14 +20,52 @@ const NOW = () => AHORA_FIJA ? new Date(AHORA_FIJA) : new Date();
 // ---------- estado ----------
 let S;
 let guardadoOK = true;
+// Limpia lo que viene del almacenamiento o de una copia (.json): una copia la puede haber armado otra persona,
+// así que números, fechas, horas e ids se validan aquí y lo que no tenga forma válida se descarta.
+const esObj = v => v !== null && typeof v === 'object' && !Array.isArray(v);
+const lista = v => Array.isArray(v) ? v.filter(esObj) : [];
+// Los ids que crea la app solo usan letras, números, guiones y puntos; otro carácter no puede venir de ella.
+const idTexto = v => (typeof v === 'string' || typeof v === 'number' ? String(v).replace(/[^\w.-]/g, '') : '') || uid();
+const numOVacio = v => v === '' || v == null || !Number.isFinite(+v) ? '' : +v;
+const listaAvisos = v => Array.isArray(v) ? v.map(Number).filter(n => Number.isInteger(n) && n > 0 && n <= 525600) : null;
+const horaOVacia = v => L.validHM(v) ? v : '';
+const fechaOVacia = v => L.parseYMD(v) ? v : '';
+function limpiarMateria(m) {
+  return {
+    ...m, id: idTexto(m.id),
+    rubros: lista(m.rubros).map(r => ({ ...r, id: idTexto(r.id), peso: numOVacio(r.peso), items: lista(r.items).map(it => ({ ...it, id: idTexto(it.id) })) })),
+  };
+}
+const limpiarClase = c => ({ ...c, id: idTexto(c.id), dia: +c.dia });
+const claseValida = c => Number.isInteger(c.dia) && c.dia >= 1 && c.dia <= 7 && L.validHM(c.ini) && L.validHM(c.fin);
+const limpiarEval = e => ({ ...e, id: idTexto(e.id), seq: Math.max(0, parseInt(e.seq, 10) || 0), avisos: listaAvisos(e.avisos), ini: horaOVacia(e.ini), fin: horaOVacia(e.fin), peso: numOVacio(e.peso) });
+const limpiarSemestre = d => ({
+  materias: lista(d.materias).map(limpiarMateria),
+  clases: lista(d.clases).map(limpiarClase).filter(claseValida),
+  evals: lista(d.evals).filter(e => L.parseYMD(e.fecha)).map(limpiarEval),
+});
+function limpiarAjustes(a, base) {
+  const out = { ...base, ...(esObj(a) ? a : {}) };
+  const nm = +out.notaMin; out.notaMin = Number.isFinite(nm) && nm > 0 && nm <= 100 ? nm : base.notaMin;
+  const ac = +out.avisoClase; out.avisoClase = Number.isInteger(ac) && ac >= 0 && ac <= 10080 ? ac : base.avisoClase;
+  out.finClases = fechaOVacia(out.finClases);
+  if (esObj(out.avisosPorTipo)) {
+    const pt = {};
+    for (const k of Object.keys(L.TIPOS)) { const v = listaAvisos(out.avisosPorTipo[k]); if (v) pt[k] = v; }
+    out.avisosPorTipo = Object.keys(pt).length ? pt : null;
+  } else out.avisosPorTipo = null;
+  if (!['auto', 'claro', 'oscuro'].includes(out.tema)) out.tema = 'auto';
+  return out;
+}
 function normalizar(d) {
   const base = datosIniciales();
-  const arr = v => Array.isArray(v) ? v : [];
   return {
     ...base, ...d,
-    materias: arr(d.materias), clases: arr(d.clases), evals: arr(d.evals), historial: arr(d.historial),
-    ajustes: { ...base.ajustes, ...(d.ajustes || {}) },
-    mostrados: d.mostrados || {}, vistos: d.vistos || {},
+    ...limpiarSemestre(d),
+    semestre: typeof d.semestre === 'string' ? d.semestre : base.semestre,
+    historial: lista(d.historial).map(h => ({ ...h, id: idTexto(h.id), nombre: String(h.nombre ?? ''), ...limpiarSemestre(h), finClases: fechaOVacia(h.finClases) })),
+    ajustes: limpiarAjustes(d.ajustes, base.ajustes),
+    mostrados: esObj(d.mostrados) ? d.mostrados : {}, vistos: esObj(d.vistos) ? d.vistos : {},
   };
 }
 function cargar() {
@@ -362,10 +400,10 @@ function renderMaterias() {
     const sem = L.ordenarEvals(evs.filter(e => e.tipo === 'semestral'))[0];
     const r = L.resumenMateria(m, S.evals, +aj.notaMin || 71);
     const pend = evs.filter(e => L.pendiente(e, now)).length;
-    let nota = m.rubros?.length ? `Sin notas todavía (${m.rubros.map(x => `${x.nombre || 'Sin nombre'}${tiene(x.peso) ? ' ' + x.peso + '%' : ''}`).join(', ')}).` : 'Toca para armar cómo te evalúan y anotar tus notas.';
+    let nota = m.rubros?.length ? `Sin notas todavía (${m.rubros.map(x => `${esc(x.nombre || 'Sin nombre')}${tiene(x.peso) ? ' ' + esc(x.peso) + '%' : ''}`).join(', ')}).` : 'Toca para armar cómo te evalúan y anotar tus notas.';
     if (r.promedio != null) {
       nota = `Promedio ${L.redondeo(r.promedio)} (${L.letra(r.promedio)}) con ${L.redondeo(r.pesoEvaluado)}% evaluado. `;
-      nota += { asegurado: `Ya tienes el ${aj.notaMin} asegurado.`, falta: `Necesitas ${L.redondeo(r.necesita)} en el ${L.redondeo(r.restante)}% que falta.`, 'no-alcanza': `Aunque saques 100 en lo que falta, no llegas a ${aj.notaMin}.`, aprobado: 'Nota final aprobada.', reprobado: 'Nota final por debajo del mínimo.' }[r.estado] || '';
+      nota += { asegurado: `Ya tienes el ${esc(+aj.notaMin || 71)} asegurado.`, falta: `Necesitas ${L.redondeo(r.necesita)} en el ${L.redondeo(r.restante)}% que falta.`, 'no-alcanza': `Aunque saques 100 en lo que falta, no llegas a ${esc(+aj.notaMin || 71)}.`, aprobado: 'Nota final aprobada.', reprobado: 'Nota final por debajo del mínimo.' }[r.estado] || '';
     }
     return `<button type="button" class="mat" data-mat="${esc(m.id)}" style="${colorVar(m)}">
       <span class="mat-h"><i class="hito grande" aria-hidden="true"></i><b>${esc(m.nombre)}</b></span>
@@ -399,7 +437,7 @@ function hojaEval(id) {
         return tiene(e.peso) && !m?.rubros?.length ? `<div><dt>Vale</dt><dd>${esc(e.peso)}%</dd></div>` : '';
       })()}
       ${tiene(e.nota) ? (() => { const p = L.porcentaje(e.nota, e.max); return `<div><dt>Nota</dt><dd>${esc(L.notaTexto(e.nota, e.max))} (${(+e.max || 100) === 100 ? '' : L.redondeo(p) + ', '}${L.letra(p)})</dd></div>`; })() : ''}
-      <div><dt>Avisos</dt><dd>${L.avisosDe(e, S.ajustes).slice().sort((a, b) => b - a).map(L.avisoNombre).join(', ') || 'Ninguno'} antes</dd></div>
+      <div><dt>Avisos</dt><dd>${L.avisosDe(e, S.ajustes).slice().sort((a, b) => b - a).map(L.avisoNombre).map(esc).join(', ') || 'Ninguno'} antes</dd></div>
     </dl>
     ${e.fechaTBD || e.horaTBD || fer ? `<p class="nota-warn">${[e.fechaTBD ? 'La fecha está por confirmar.' : '', e.horaTBD ? 'La hora está por confirmar.' : '', fer ? `El ${L.fechaLarga(ini)} es feriado: ${esc(fer)}.` : ''].filter(Boolean).join(' ')}</p>` : ''}
     ${e.notas ? `<p class="notas">${esc(e.notas)}</p>` : ''}
@@ -1092,7 +1130,7 @@ function hojaVistaHorario(res) {
       ${res.foto ? `<p class="nota-warn">Leído de una foto: compara horas, aulas y laboratorios con tu horario y corrige lo que haga falta.</p>
       <div class="ed-ls">${res.clases.map((c, i) => `<div class="ed-cl" data-cl="${i}"><b>${esc(nombreDe(c.key))}</b><button type="button" class="x" data-quitar-cl aria-label="Quitar esta clase">${icon('cerrar')}</button>
         <select data-k="dia" aria-label="Día">${[1, 2, 3, 4, 5, 6, 7].map(d => `<option value="${d}" ${d === c.dia ? 'selected' : ''}>${cap(L.DIAS[d % 7])}</option>`).join('')}</select><input data-k="aula" value="${esc(c.aula)}" placeholder="Aula" aria-label="Aula" maxlength="20">
-        <input type="time" data-k="ini" value="${c.ini}" aria-label="Empieza"><input type="time" data-k="fin" value="${c.fin}" aria-label="Termina">
+        <input type="time" data-k="ini" value="${esc(c.ini)}" aria-label="Empieza"><input type="time" data-k="fin" value="${esc(c.fin)}" aria-label="Termina">
         <select data-k="tipo" aria-label="Tipo de clase"><option value="teoria">Clase</option><option value="lab" ${c.tipo === 'lab' ? 'selected' : ''}>Laboratorio</option></select></div>`).join('')}</div>` : ''}
       <ul class="imp-cl" ${res.foto ? 'hidden' : ''}>${porDia.map(x => `<li><b>${cap(L.DIAS[x.d % 7])}</b>${x.cl.map(c => `<span>${H(c.ini)} a ${H(c.fin)}: ${esc(nombreDe(c.key))}${c.tipo === 'lab' ? ' (lab)' : ''}${c.grupo ? ` (grupo ${esc(c.grupo)})` : ''}${c.aula ? `, <span class="nw">aula ${esc(c.aula)}</span>` : ''}</span>`).join('')}</li>`).join('')}</ul>
     </section>

@@ -18,7 +18,7 @@ export const AVISOS = [
   [10080, '7 días'], [4320, '3 días'], [2880, '2 días'], [1440, '1 día'], [720, '12 h'],
   [180, '3 h'], [120, '2 h'], [60, '1 h'], [30, '30 min'], [15, '15 min'],
 ];
-export const avisoNombre = m => (AVISOS.find(a => a[0] === m) || [m, `${m} min`])[1];
+export const avisoNombre = m => (AVISOS.find(a => a[0] === +m) || [m, `${Math.round(+m) || 0} min`])[1];
 
 export const COLORES = ['azul', 'rojo', 'pizarra', 'violeta', 'naranja', 'turquesa', 'verde', 'rosa', 'ocre', 'indigo'];
 
@@ -293,7 +293,7 @@ const TZID = 'America/Panama';
 const VTIMEZONE = ['BEGIN:VTIMEZONE', `TZID:${TZID}`, 'BEGIN:STANDARD', 'DTSTART:19700101T000000',
   'TZOFFSETFROM:-0500', 'TZOFFSETTO:-0500', 'TZNAME:EST', 'END:STANDARD', 'END:VTIMEZONE'];
 
-export const icsEscape = s => String(s ?? '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
+export const icsEscape = s => String(s ?? '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r\n|\r|\n/g, '\\n');
 // Corta líneas a 75 octetos (UTF-8) sin partir caracteres; la continuación empieza con un espacio.
 export function icsFold(line) {
   const enc = new TextEncoder();
@@ -307,6 +307,8 @@ export function icsFold(line) {
   out.push(cur);
   return out.join('\r\n');
 }
+// Los ids y números que van sin escapar en el .ics se limpian: así una copia alterada no puede añadir líneas.
+const uidIcs = id => String(id ?? '').replace(/[^\w.-]/g, '') || 'x';
 const localStamp = (fecha, hm) => `${fecha.replace(/-/g, '')}T${hm.replace(':', '')}00`;
 const utcStamp = d => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
 export function trigger(min) {
@@ -316,6 +318,7 @@ export function trigger(min) {
 }
 
 function veventEval(e, materia, ajustes, stamp) {
+  if (!parseYMD(e.fecha)) return [];
   const titulo = tituloDe(e, materia);
   const ini = e.ini && validHM(e.ini) ? e.ini : '08:00';
   const fin = finDe({ ...e, ini });
@@ -325,7 +328,7 @@ function veventEval(e, materia, ajustes, stamp) {
   if (e.horaTBD) desc.push('Hora por confirmar.');
   if (e.peso) desc.push(`Vale ${e.peso}%.`);
   if (e.notas) desc.push(e.notas);
-  const L = ['BEGIN:VEVENT', `UID:${e.id}@cronograma`, `DTSTAMP:${stamp}`, `SEQUENCE:${e.seq || 0}`,
+  const L = ['BEGIN:VEVENT', `UID:${uidIcs(e.id)}@cronograma`, `DTSTAMP:${stamp}`, `SEQUENCE:${Math.max(0, parseInt(e.seq, 10) || 0)}`,
     `DTSTART;TZID=${TZID}:${localStamp(e.fecha, ini)}`,
     `DTEND;TZID=${TZID}:${localStamp(ymd(fin), hmDe(fin.getHours() * 60 + fin.getMinutes()))}`,
     `SUMMARY:${icsEscape(titulo)}`];
@@ -344,13 +347,14 @@ function veventEval(e, materia, ajustes, stamp) {
 
 function veventClase(c, materia, ajustes, stamp, desde) {
   // primera fecha con ese día de la semana desde `desde`
+  if (!validHM(c.ini) || !validHM(c.fin) || !Number.isInteger(+c.dia) || +c.dia < 1 || +c.dia > 7) return [];
   let d = startOfDay(desde);
   while (diaSemana(d) !== +c.dia) d = addDays(d, 1);
   const fin = parseYMD(ajustes.finClases);
   if (!fin || d > fin) return [];
   const until = utcStamp(new Date(fin.getFullYear(), fin.getMonth(), fin.getDate(), 23, 59, 59)); // en UTC, como exige RRULE con TZID
   const nombre = (materia?.nombre || 'Clase') + (c.tipo === 'lab' ? ' (laboratorio)' : '');
-  const L = ['BEGIN:VEVENT', `UID:clase-${c.id}@cronograma`, `DTSTAMP:${stamp}`,
+  const L = ['BEGIN:VEVENT', `UID:clase-${uidIcs(c.id)}@cronograma`, `DTSTAMP:${stamp}`,
     `DTSTART;TZID=${TZID}:${localStamp(ymd(d), c.ini)}`, `DTEND;TZID=${TZID}:${localStamp(ymd(d), c.fin)}`,
     `RRULE:FREQ=WEEKLY;UNTIL=${until}`, `SUMMARY:${icsEscape(nombre)}`];
   if (c.aula) L.push(`LOCATION:${icsEscape('Aula ' + c.aula)}`);
